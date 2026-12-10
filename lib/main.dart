@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
@@ -230,6 +231,24 @@ class _WinSaver with WindowListener {
     await s.setDouble('wx', p.dx);
     await s.setDouble('wy', p.dy);
   }
+
+  @override
+  void onWindowResized() async {
+    if (!widgetMode.value) return;
+    final z = await windowManager.getSize();
+    final s = await SharedPreferences.getInstance();
+    await s.setDouble('ww', z.width);
+    await s.setDouble('wh', z.height);
+  }
+}
+
+Future<Size> savedWidgetSize() async {
+  try {
+    final s = await SharedPreferences.getInstance();
+    final w = s.getDouble('ww'), h = s.getDouble('wh');
+    if (w != null && h != null && w >= 150 && h >= 150) return Size(w, h);
+  } catch (_) {}
+  return const Size(340, 440);
 }
 
 // Режим виджета: только карточка, без значка на панели задач, значок в трее.
@@ -240,7 +259,7 @@ Future<void> setWidgetMode(bool on) async {
   try { (await SharedPreferences.getInstance()).setBool('widget_mode', on); } catch (_) {}
   try {
     await windowManager.setSkipTaskbar(on);
-    if (!on) await windowManager.setSize(const Size(400, 760));
+    await windowManager.setSize(on ? await savedWidgetSize() : const Size(400, 760));
   } catch (_) {}
   await updateTray();
 }
@@ -302,13 +321,14 @@ Future<void> setupWindow() async {
   final prefs = await SharedPreferences.getInstance();
   widgetMode.value = prefs.getBool('widget_mode') ?? false;
   final opts = WindowOptions(
-    size: widgetMode.value ? const Size(360, 470) : const Size(400, 760), minimumSize: const Size(220, 220), title: 'КБЖУ',
+    size: widgetMode.value ? await savedWidgetSize() : const Size(400, 760), minimumSize: const Size(150, 150), title: 'КБЖУ',
     titleBarStyle: TitleBarStyle.hidden, backgroundColor: const Color(0xFF1B2232), skipTaskbar: widgetMode.value,
   );
   await windowManager.waitUntilReadyToShow(opts, () async {
     final x = prefs.getDouble('wx'), y = prefs.getDouble('wy');
     if (x != null && y != null) await windowManager.setPosition(Offset(x, y));
     await windowManager.show();
+    try { await windowManager.setResizable(true); } catch (_) {}
     await applyWindowOpacity();
     if (prefs.getBool('pin') ?? true) {
       try { await windowManager.setAlwaysOnBottom(true); } catch (_) {}
@@ -361,10 +381,10 @@ class App extends StatelessWidget {
       ));
 }
 
-Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), Color fill = glassFill}) =>
+Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), Color fill = glassFill, bool edge = true}) =>
     Container(
       padding: p,
-      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(r), border: Border.all(color: glassEdge)),
+      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(r), border: edge ? Border.all(color: glassEdge) : null),
       child: child,
     );
 
@@ -571,43 +591,31 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   void _onMode() {
     if (!mounted) return;
-    _lastFit = null;
     if (widgetMode.value && dkey(day) != dkey(today())) { day = today(); load(); }
     setState(() {});
   }
 
-  // ----- размер окна в режиме виджета -----
-  final cardKey = GlobalKey();
-  Size? _lastFit;
   bool roomyOpen = false;
-
-  Future<void> fitWidget() async {
-    if (!(isWin && widgetMode.value) || roomyOpen) return;
-    final sz = cardKey.currentContext?.size;
-    if (sz == null) return;
-    final s = look.value.scale;
-    final target = Size((sz.width + 12) * s, (sz.height + 12) * s);
-    final last = _lastFit;
-    if (last != null && (target.width - last.width).abs() < 1 && (target.height - last.height).abs() < 1) return;
-    _lastFit = target;
-    try { await windowManager.setSize(target); } catch (_) {}
-  }
 
   /// В режиме виджета временно увеличивает окно для списков и диалогов.
   Future<void> roomy(Future<void> Function() f) async {
     final w = isWin && widgetMode.value;
+    Size? old;
     if (w) {
       roomyOpen = true;
       final s = look.value.scale;
-      try { await windowManager.setSize(Size(400 * s, 720 * s)); } catch (_) {}
+      try {
+        old = await windowManager.getSize();
+        await windowManager.setSize(Size(math.max(old.width, 400 * s), math.max(old.height, 720 * s)));
+      } catch (_) {}
     }
     try {
       await f();
     } finally {
       if (w) {
         roomyOpen = false;
-        _lastFit = null;
-        if (mounted) setState(() {});
+        final o = old;
+        if (o != null) { try { await windowManager.setSize(o); } catch (_) {} }
       }
     }
   }
@@ -946,7 +954,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         child: glass(
           fill: glassFill2,
           p: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
             Row(children: [
               Container(width: 11, height: 11, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
               const SizedBox(width: 9),
@@ -969,14 +977,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget maybeDrag(Widget w) => isWin && widgetMode.value ? DragToMoveArea(child: w) : w;
 
   Widget card(List<double> t, {bool compact = false}) {
+    final row1 = [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')];
+    final row2 = [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')];
+    final stats = compact
+        ? Expanded(
+            child: maybeDrag(Column(children: [
+              Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: row1)),
+              const SizedBox(height: 12),
+              Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: row2)),
+            ])),
+          )
+        : Column(children: [Row(children: row1), const SizedBox(height: 12), Row(children: row2)]);
     return glass(
-              r: 34, p: const EdgeInsets.all(16),
+              r: compact ? 0 : 34, edge: !compact, p: const EdgeInsets.all(16),
               child: Column(children: [
-                maybeDrag(Column(children: [
-                  Row(children: [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')]),
-                  const SizedBox(height: 12),
-                  Row(children: [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')]),
-                ])),
+                stats,
                 const SizedBox(height: 14),
                 RawAutocomplete<Map<String, dynamic>>(
                   textEditingController: nameC,
@@ -1034,18 +1049,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final t = totals();
     final email = sb.auth.currentUser?.email ?? '';
-    if (isWin && widgetMode.value && !roomyOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => fitWidget());
-      return Align(
-        alignment: Alignment.topLeft,
-        child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: SizedBox(width: 340, child: KeyedSubtree(key: cardKey, child: card(t, compact: true))),
-        ),
-      );
-    }
     if (isWin && widgetMode.value) {
-      return Align(alignment: Alignment.topLeft, child: Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 340, child: card(t, compact: true))));
+      // Карточка заполняет всё окно и масштабируется вместе с ним.
+      return LayoutBuilder(builder: (c, box) {
+        final k = math.min(box.maxWidth / 340, box.maxHeight / 440).clamp(0.4, 4.0).toDouble();
+        return Stack(children: [
+          Positioned.fill(
+            child: FittedBox(
+              fit: BoxFit.fill,
+              child: SizedBox(width: box.maxWidth / k, height: box.maxHeight / k, child: card(t, compact: true)),
+            ),
+          ),
+          Positioned(
+            top: 0, right: 0,
+            child: IconButton(
+              tooltip: 'Обычный режим',
+              iconSize: 16,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setWidgetMode(false),
+              icon: const Icon(Icons.open_in_full, color: mute),
+            ),
+          ),
+        ]);
+      });
     }
     return Center(
       child: ConstrainedBox(
