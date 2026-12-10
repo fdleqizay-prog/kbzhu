@@ -41,11 +41,14 @@ jobs:
       - name: Сборка APK
         env:
           KS_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: >
-          flutter build apk --release
-          --build-name=${{ inputs.version }} --build-number=${{ github.run_number }}
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+          SB_URL_RAW: ${{ secrets.SUPABASE_URL }}
+          SB_KEY_RAW: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          SB_URL=$(printf '%s' "$SB_URL_RAW" | grep -oE 'https://[^[:space:]"]+' | head -1 | sed 's:/*$::')
+          SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
+          if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
+          if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
+          flutter build apk --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
       - run: mv build/app/outputs/flutter-apk/app-release.apk "KBZHU-${{ inputs.version }}-android.apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -68,11 +71,15 @@ jobs:
           rm -rf test
       - name: Сборка для Windows
         shell: bash
-        run: >
-          flutter build windows --release
-          --build-name=${{ inputs.version }} --build-number=${{ github.run_number }}
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        env:
+          SB_URL_RAW: ${{ secrets.SUPABASE_URL }}
+          SB_KEY_RAW: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          SB_URL=$(printf '%s' "$SB_URL_RAW" | grep -oE 'https://[^[:space:]"]+' | head -1 | sed 's:/*$::')
+          SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
+          if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
+          if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
+          flutter build windows --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
       - name: Архив
         shell: pwsh
         run: |
