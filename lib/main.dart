@@ -1,0 +1,939 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:home_widget/home_widget.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:window_manager/window_manager.dart';
+
+// Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
+const supaUrl = String.fromEnvironment('SUPABASE_URL');
+const supaKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+SupabaseClient get sb => Supabase.instance.client;
+
+const cP = Color(0xFF7CC4FF), cF = Color(0xFFFFA25C), cC = Color(0xFF6FDC7A), cK = Color(0xFFA98BFF);
+const ink = Color(0xFFF3F5FA), mute = Color(0x99E8EEFA);
+const glassFill = Color(0x14FFFFFF), glassFill2 = Color(0x1FFFFFFF), glassEdge = Color(0x2BFFFFFF);
+const widgetName = 'ru.kbzhu.kbzhu.KbzhuWidget';
+
+// ---------- helpers ----------
+double dn(dynamic x) => x is num ? x.toDouble() : double.tryParse('$x') ?? 0;
+double? parseNum(String s) {
+  final t = s.trim().replaceAll(' ', '').replaceAll(',', '.');
+  return t.isEmpty ? null : double.tryParse(t);
+}
+double r1(double x) => (x * 10).round() / 10;
+String f1(double x) {
+  final r = r1(x);
+  return (r == r.roundToDouble() ? r.toInt().toString() : r.toStringAsFixed(1)).replaceAll('.', ',');
+}
+String fk(double x) => x.round().toString();
+String dkey(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+DateTime today() { final n = DateTime.now(); return DateTime(n.year, n.month, n.day); }
+const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+String nice(DateTime d) {
+  final t = today();
+  if (dkey(d) == dkey(t)) return 'Сегодня';
+  if (dkey(d) == dkey(t.subtract(const Duration(days: 1)))) return 'Вчера';
+  return '${d.day} ${_months[d.month - 1]}${d.year != t.year ? ' ${d.year}' : ''}';
+}
+
+class Per100 {
+  final double p, f, c, k;
+  const Per100(this.p, this.f, this.c, this.k);
+  bool get ok => [p, f, c, k].every((v) => v.isFinite && v >= 0) && p + f + c <= 100.5 && k <= 950;
+  static Per100 of(Map m) => Per100(dn(m['p']), dn(m['f']), dn(m['c']), dn(m['kcal']));
+}
+
+class Entry {
+  final String id, name;
+  final String? source;
+  final double grams;
+  final Per100 v;
+  Entry(Map m)
+      : id = '${m['id']}', name = '${m['name']}', source = m['source'] as String?,
+        grams = dn(m['grams']), v = Per100.of(m);
+  double get p => v.p * grams / 100;
+  double get f => v.f * grams / 100;
+  double get c => v.c * grams / 100;
+  double get k => v.k * grams / 100;
+}
+
+class Found {
+  final String name, code;
+  final Per100 v;
+  Found(this.name, this.v, this.code);
+}
+
+// Поиск в Open Food Facts (значения на 100 г).
+Future<List<Found>> searchOff(String q) async {
+  final uri = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
+    'search_terms': q, 'search_simple': '1', 'action': 'process', 'json': '1',
+    'page_size': '30', 'lc': 'ru', 'fields': 'code,product_name,product_name_ru,brands,nutriments',
+  });
+  final r = await http.get(uri, headers: {'User-Agent': 'KBZHU/1.0 (personal tracker)'})
+      .timeout(const Duration(seconds: 15));
+  if (r.statusCode != 200) throw Exception('http ${r.statusCode}');
+  final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  final out = <Found>[];
+  for (final x in (j['products'] as List? ?? const [])) {
+    if (x is! Map) continue;
+    final n = (x['nutriments'] as Map?) ?? const {};
+    double? g(String key) => n[key] == null ? null : double.tryParse('${n[key]}');
+    var k = g('energy-kcal_100g');
+    final e = g('energy_100g');
+    if (k == null && e != null) k = e / 4.184;
+    final p = g('proteins_100g'), f = g('fat_100g'), c = g('carbohydrates_100g');
+    if (p == null || f == null || c == null || k == null) continue;
+    final v = Per100(r1(p), r1(f), r1(c), k.roundToDouble());
+    var nm = '${x['product_name_ru'] ?? ''}'.trim();
+    if (nm.isEmpty) nm = '${x['product_name'] ?? ''}'.trim();
+    if (nm.isEmpty || !v.ok) continue;
+    final brand = '${x['brands'] ?? ''}'.split(',').first.trim();
+    out.add(Found(brand.isEmpty ? nm : '$nm · $brand', v, '${x['code'] ?? ''}'));
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+// ---------- Windows window ----------
+class _WinSaver with WindowListener {
+  @override
+  void onWindowMoved() async {
+    final p = await windowManager.getPosition();
+    final s = await SharedPreferences.getInstance();
+    await s.setDouble('wx', p.dx);
+    await s.setDouble('wy', p.dy);
+  }
+}
+
+Future<void> setupWindow() async {
+  await windowManager.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  const opts = WindowOptions(
+    size: Size(400, 760), minimumSize: Size(340, 480), title: 'КБЖУ',
+    titleBarStyle: TitleBarStyle.hidden, backgroundColor: Color(0xFF1B2232),
+  );
+  await windowManager.waitUntilReadyToShow(opts, () async {
+    final x = prefs.getDouble('wx'), y = prefs.getDouble('wy');
+    if (x != null && y != null) await windowManager.setPosition(Offset(x, y));
+    await windowManager.show();
+    if (prefs.getBool('pin') ?? true) {
+      try { await windowManager.setAlwaysOnBottom(true); } catch (_) {}
+    }
+  });
+  windowManager.addListener(_WinSaver());
+}
+
+const _runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+Future<bool> autostartOn() async =>
+    (await Process.run('reg', ['query', _runKey, '/v', 'KBZHU'])).exitCode == 0;
+Future<void> setAutostart(bool on) async {
+  if (on) {
+    await Process.run('reg', ['add', _runKey, '/v', 'KBZHU', '/t', 'REG_SZ', '/d', '"${Platform.resolvedExecutable}"', '/f']);
+  } else {
+    await Process.run('reg', ['delete', _runKey, '/v', 'KBZHU', '/f']);
+  }
+}
+
+// ---------- app ----------
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows) await setupWindow();
+  if (supaUrl.isNotEmpty) await Supabase.initialize(url: supaUrl, anonKey: supaKey);
+  runApp(const App());
+}
+
+class App extends StatelessWidget {
+  const App({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'КБЖУ',
+        debugShowCheckedModeBanner: false,
+        locale: const Locale('ru'),
+        supportedLocales: const [Locale('ru')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(seedColor: cK, brightness: Brightness.dark),
+          scaffoldBackgroundColor: Colors.transparent,
+          fontFamily: Platform.isWindows ? 'Segoe UI' : null,
+        ),
+        home: const Shell(),
+      );
+}
+
+Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), Color fill = glassFill}) =>
+    Container(
+      padding: p,
+      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(r), border: Border.all(color: glassEdge)),
+      child: child,
+    );
+
+InputDecoration deco(String hint, {IconData? icon, String? suffix}) {
+  final b = OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: const BorderSide(color: glassEdge));
+  return InputDecoration(
+    hintText: hint, hintStyle: const TextStyle(color: mute),
+    prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.only(left: 14, right: 6), child: Icon(icon, color: mute)),
+    suffixText: suffix, filled: true, fillColor: glassFill2,
+    border: b, enabledBorder: b,
+    focusedBorder: b.copyWith(borderSide: const BorderSide(color: Color(0x997CC4FF))),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+  );
+}
+
+class Shell extends StatelessWidget {
+  const Shell({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft,
+                colors: [Color(0xFF4A5B80), Color(0xFF242E44), Color(0xFF1B2232), Color(0xFF34446A)]),
+          ),
+          child: SafeArea(
+            child: Column(children: [
+              if (Platform.isWindows) const WinBar(),
+              Expanded(
+                child: supaUrl.isEmpty
+                    ? const Center(child: Padding(padding: EdgeInsets.all(24),
+                        child: Text('Приложение собрано без настроек Supabase. Добавьте секреты в GitHub и соберите заново.', textAlign: TextAlign.center)))
+                    : StreamBuilder<AuthState>(
+                        stream: sb.auth.onAuthStateChange,
+                        builder: (c, s) => sb.auth.currentSession == null ? const AuthScreen() : const Home(),
+                      ),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
+class WinBar extends StatelessWidget {
+  const WinBar({super.key});
+  @override
+  Widget build(BuildContext context) => DragToMoveArea(
+        child: SizedBox(
+          height: 34,
+          child: Row(children: [
+            const SizedBox(width: 14),
+            const Text('КБЖУ', style: TextStyle(color: mute, fontSize: 13)),
+            const Spacer(),
+            IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: const Icon(Icons.remove, color: mute)),
+            IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: const Icon(Icons.close, color: mute)),
+          ]),
+        ),
+      );
+}
+
+// ---------- вход ----------
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key});
+  @override
+  State<AuthScreen> createState() => _AuthState();
+}
+
+class _AuthState extends State<AuthScreen> {
+  final email = TextEditingController(), pass = TextEditingController();
+  bool signUp = false, busy = false;
+  String? err;
+
+  String ru(String m) {
+    final s = m.toLowerCase();
+    if (s.contains('invalid login')) return 'Неверная почта или пароль.';
+    if (s.contains('already registered') || s.contains('already been registered')) return 'Эта почта уже зарегистрирована — войдите.';
+    if (s.contains('password')) return 'Пароль слишком простой: минимум 6 символов.';
+    if (s.contains('email not confirmed')) return 'Почта не подтверждена.';
+    if (s.contains('rate limit')) return 'Слишком много попыток, подождите немного.';
+    return m;
+  }
+
+  Future<void> go() async {
+    final e = email.text.trim(), p = pass.text;
+    if (!e.contains('@')) return setState(() => err = 'Введите почту.');
+    if (p.length < 6) return setState(() => err = 'Пароль — минимум 6 символов.');
+    setState(() { busy = true; err = null; });
+    try {
+      if (signUp) {
+        final r = await sb.auth.signUp(email: e, password: p);
+        if (r.session == null) err = 'Аккаунт создан. Подтвердите почту по ссылке из письма, затем войдите.';
+      } else {
+        await sb.auth.signInWithPassword(email: e, password: p);
+      }
+    } on AuthException catch (x) {
+      err = ru(x.message);
+    } catch (_) {
+      err = 'Нет связи с сервером. Проверьте интернет.';
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: glass(
+              r: 34, p: const EdgeInsets.all(20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('КБЖУ', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text(signUp ? 'Создайте аккаунт — подойдёт любая почта.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
+                    style: const TextStyle(color: mute)),
+                const SizedBox(height: 18),
+                TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email],
+                    decoration: deco('Почта', icon: Icons.mail_outline), textInputAction: TextInputAction.next),
+                const SizedBox(height: 12),
+                TextField(controller: pass, obscureText: true, decoration: deco('Пароль', icon: Icons.lock_outline), onSubmitted: (_) => go()),
+                if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(err!, style: const TextStyle(color: Color(0xFFFFB0B6)))),
+                const SizedBox(height: 16),
+                BigButton(label: signUp ? 'Создать аккаунт' : 'Войти', busy: busy, onTap: go),
+                TextButton(
+                  onPressed: () => setState(() { signUp = !signUp; err = null; }),
+                  child: Text(signUp ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться', style: const TextStyle(color: mute)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+class BigButton extends StatelessWidget {
+  final String label;
+  final bool busy;
+  final VoidCallback onTap;
+  final IconData? icon;
+  const BigButton({super.key, required this.label, required this.onTap, this.busy = false, this.icon});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.transparent,
+        child: Ink(
+          height: 60,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: glassEdge),
+            gradient: const LinearGradient(colors: [Color(0x29FFFFFF), Color(0x4DA98BFF)]),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: busy ? null : onTap,
+            child: Center(
+              child: busy
+                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (icon != null) ...[Icon(icon, size: 26), const SizedBox(width: 10)],
+                      Text(label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    ]),
+            ),
+          ),
+        ),
+      );
+}
+
+// ---------- главный экран ----------
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  DateTime day = today();
+  String todayKey = dkey(today());
+  List<Entry> entries = [];
+  List<Map<String, dynamic>> products = [];
+  bool searching = false, loaded = false;
+  String? err;
+  final nameC = TextEditingController(), gramsC = TextEditingController();
+  final nameF = FocusNode(), gramsF = FocusNode();
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    load();
+    loadProducts();
+    setupWidget();
+    timer = Timer.periodic(const Duration(seconds: 60), (_) => tick());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) tick();
+  }
+
+  void tick() {
+    final now = dkey(today());
+    if (now != todayKey) {
+      if (dkey(day) == todayKey) day = today();
+      todayKey = now;
+    }
+    load();
+  }
+
+  void snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> load() async {
+    try {
+      final r = await sb.from('entries').select().eq('day', dkey(day)).order('created_at');
+      entries = (r as List).map((m) => Entry(m as Map)).toList();
+      err = null;
+    } catch (_) {
+      err = 'Нет связи — данные могли не обновиться.';
+    }
+    loaded = true;
+    if (mounted) setState(() {});
+    if (dkey(day) == dkey(today())) pushWidget();
+  }
+
+  Future<void> loadProducts() async {
+    try {
+      final r = await sb.from('products').select().order('name');
+      products = (r as List).map((m) => Map<String, dynamic>.from(m as Map)).toList();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  // ----- Android-виджет -----
+  Future<void> setupWidget() async {
+    if (!Platform.isAndroid) return;
+    try {
+      var r = await sb.from('widget_keys').select('key').maybeSingle();
+      r ??= await sb.from('widget_keys').insert({}).select('key').single();
+      await HomeWidget.saveWidgetData<String>('url', supaUrl);
+      await HomeWidget.saveWidgetData<String>('anon', supaKey);
+      await HomeWidget.saveWidgetData<String>('wkey', '${r['key']}');
+      await pushWidget();
+    } catch (_) {}
+  }
+
+  Future<void> pushWidget() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final t = totals();
+      await HomeWidget.saveWidgetData<String>('p', f1(t[0]));
+      await HomeWidget.saveWidgetData<String>('f', f1(t[1]));
+      await HomeWidget.saveWidgetData<String>('c', f1(t[2]));
+      await HomeWidget.saveWidgetData<String>('k', fk(t[3]));
+      await HomeWidget.saveWidgetData<String>('date', dkey(today()));
+      await HomeWidget.updateWidget(qualifiedAndroidName: widgetName);
+    } catch (_) {}
+  }
+
+  List<double> totals() {
+    double p = 0, f = 0, c = 0, k = 0;
+    for (final e in entries) { p += e.p; f += e.f; c += e.c; k += e.k; }
+    return [p, f, c, k];
+  }
+
+  void setDay(DateTime d) { setState(() { day = d; entries = []; }); load(); }
+
+  // ----- добавление -----
+  Map<String, dynamic>? savedProduct(String name) {
+    for (final p in products) {
+      if ('${p['name']}'.toLowerCase() == name.toLowerCase()) return p;
+    }
+    return null;
+  }
+
+  Future<void> add() async {
+    final name = nameC.text.trim();
+    final g = parseNum(gramsC.text);
+    if (name.isEmpty) { nameF.requestFocus(); return snack('Введите продукт'); }
+    if (g == null || g <= 0) { gramsF.requestFocus(); return snack('Введите граммовку'); }
+    final saved = savedProduct(name);
+    if (saved != null) {
+      await insertEntry('${saved['name']}', g, Per100.of(saved), (saved['source'] as String?) ?? 'Мои продукты');
+      return clearInputs();
+    }
+    setState(() => searching = true);
+    List<Found>? res;
+    try { res = await searchOff(name); } catch (_) {}
+    if (!mounted) return;
+    setState(() => searching = false);
+    if (res == null) return manual(name, g, 'Нет связи с Open Food Facts — введите значения на 100 г с упаковки.');
+    if (res.isEmpty) return manual(name, g, 'В Open Food Facts ничего не нашлось — введите значения на 100 г с упаковки.');
+    final list = res;
+    final pick = await showModalBottomSheet<Object>(
+      context: context,
+      backgroundColor: const Color(0xF2242D42),
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .8),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(12), children: [
+            const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text('Выберите продукт', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+            const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 8), child: Text('Найдено в Open Food Facts, значения на 100 г', style: TextStyle(color: mute))),
+            for (final x in list)
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                title: Text(x.name),
+                subtitle: Text('Б ${f1(x.v.p)} · Ж ${f1(x.v.f)} · У ${f1(x.v.c)} · ${fk(x.v.k)} ккал', style: const TextStyle(color: mute)),
+                onTap: () => Navigator.pop(c, x),
+              ),
+            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Ввести вручную'), onTap: () => Navigator.pop(c, 'manual')),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    if (pick is Found) {
+      final out = await showEntryDialog(EntryDialog(
+        title: 'Проверьте значения', note: 'При необходимости поправьте по упаковке.',
+        name: pick.name, grams: g, v: pick.v, source: 'Open Food Facts${pick.code.isEmpty ? '' : ' #${pick.code}'}'));
+      if (out != null) await saveNew(out, 'Open Food Facts${pick.code.isEmpty ? '' : ' #${pick.code}'}');
+    } else {
+      await manual(name, g, 'Введите значения на 100 г с упаковки.');
+    }
+  }
+
+  Future<void> manual(String name, double g, String note) async {
+    final out = await showEntryDialog(EntryDialog(title: 'Ввести вручную', note: note, name: name, grams: g));
+    if (out != null) await saveNew(out, 'Ручной ввод');
+  }
+
+  Future<EntryOut?> showEntryDialog(EntryDialog d) => showDialog<EntryOut>(context: context, builder: (_) => d);
+
+  Future<void> saveNew(EntryOut o, String src) async {
+    if (o.save) await saveProduct(o.name, o.v, src);
+    await insertEntry(o.name, o.grams, o.v, src);
+    clearInputs();
+  }
+
+  void clearInputs() { nameC.clear(); gramsC.clear(); nameF.requestFocus(); }
+
+  Future<void> insertEntry(String name, double g, Per100 v, String? src) async {
+    try {
+      await sb.from('entries').insert({'day': dkey(day), 'name': name, 'grams': g, 'p': v.p, 'f': v.f, 'c': v.c, 'kcal': v.k, 'source': src});
+    } catch (_) {
+      snack('Не удалось сохранить. Проверьте интернет.');
+    }
+    await load();
+  }
+
+  Future<void> saveProduct(String name, Per100 v, String? src) async {
+    try {
+      await sb.from('products').upsert({
+        'user_id': sb.auth.currentUser!.id, 'name': name, 'p': v.p, 'f': v.f, 'c': v.c, 'kcal': v.k, 'source': src,
+      }, onConflict: 'user_id,name');
+      await loadProducts();
+    } catch (_) {}
+  }
+
+  Future<void> edit(Entry e) async {
+    final out = await showEntryDialog(EntryDialog(title: 'Изменить запись', note: '', name: e.name, grams: e.grams, v: e.v, source: e.source, edit: true));
+    if (out == null) return;
+    try {
+      if (out.delete) {
+        await sb.from('entries').delete().eq('id', e.id);
+      } else {
+        await sb.from('entries').update({'name': out.name, 'grams': out.grams, 'p': out.v.p, 'f': out.v.f, 'c': out.v.c, 'kcal': out.v.k}).eq('id', e.id);
+        if (out.save) await saveProduct(out.name, out.v, e.source);
+      }
+    } catch (_) {
+      snack('Не удалось сохранить. Проверьте интернет.');
+    }
+    await load();
+  }
+
+  Future<void> remove(Entry e) async {
+    setState(() => entries.remove(e));
+    try { await sb.from('entries').delete().eq('id', e.id); } catch (_) { snack('Не удалось удалить.'); }
+    await load();
+  }
+
+  // ----- меню -----
+  Future<void> clearDay() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Очистить ${nice(day).toLowerCase()}?'),
+        content: Text('Будут удалены все записи за этот день (${entries.length}). Отменить нельзя.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Отмена')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE05563)), onPressed: () => Navigator.pop(c, true), child: const Text('Очистить')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try { await sb.from('entries').delete().eq('day', dkey(day)); } catch (_) { snack('Не удалось очистить.'); }
+    await load();
+  }
+
+  Future<void> history() async {
+    List rows = [];
+    try {
+      rows = await sb.from('entries').select('day,grams,p,f,c,kcal')
+          .gte('day', dkey(today().subtract(const Duration(days: 180)))) as List;
+    } catch (_) {
+      return snack('Нет связи с сервером.');
+    }
+    final by = <String, List<double>>{};
+    for (final m in rows) {
+      final g = dn(m['grams']) / 100;
+      final t = by.putIfAbsent('${m['day']}', () => [0, 0, 0, 0]);
+      t[0] += dn(m['p']) * g; t[1] += dn(m['f']) * g; t[2] += dn(m['c']) * g; t[3] += dn(m['kcal']) * g;
+    }
+    final days = by.keys.toList()..sort((a, b) => b.compareTo(a));
+    if (!mounted) return;
+    final pick = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('История'),
+        content: SizedBox(
+          width: 360,
+          child: days.isEmpty
+              ? const Text('Пока нет записей.')
+              : ListView(shrinkWrap: true, children: [
+                  for (final d in days)
+                    ListTile(
+                      title: Text(nice(DateTime.parse(d))),
+                      subtitle: Text('${fk(by[d]![3])} ккал · Б ${f1(by[d]![0])} Ж ${f1(by[d]![1])} У ${f1(by[d]![2])}', style: const TextStyle(color: mute)),
+                      onTap: () => Navigator.pop(c, d),
+                    ),
+                ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
+      ),
+    );
+    if (pick != null) setDay(DateTime.parse(pick));
+  }
+
+  Future<void> productsDialog() async {
+    await showDialog(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Мои продукты'),
+          content: SizedBox(
+            width: 360,
+            child: products.isEmpty
+                ? const Text('Здесь появятся продукты, сохранённые с галочкой «Сохранить в мои продукты».')
+                : ListView(shrinkWrap: true, children: [
+                    for (final p in [...products])
+                      ListTile(
+                        title: Text('${p['name']}'),
+                        subtitle: Text('Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал на 100 г', style: const TextStyle(color: mute)),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.close, color: mute),
+                          onPressed: () async {
+                            try { await sb.from('products').delete().eq('id', '${p['id']}'); } catch (_) {}
+                            products.remove(p);
+                            set(() {});
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        onTap: () { Navigator.pop(c); nameC.text = '${p['name']}'; gramsF.requestFocus(); },
+                      ),
+                  ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
+        ),
+      ),
+    );
+  }
+
+  Future<void> signOut() async {
+    if (Platform.isAndroid) {
+      try {
+        await HomeWidget.saveWidgetData<String>('wkey', null);
+        await HomeWidget.saveWidgetData<String>('date', null);
+        await HomeWidget.updateWidget(qualifiedAndroidName: widgetName);
+      } catch (_) {}
+    }
+    await sb.auth.signOut();
+  }
+
+  Future<void> menu(String v) async {
+    switch (v) {
+      case 'hist': return history();
+      case 'prod': return productsDialog();
+      case 'clear': return clearDay();
+      case 'out': return signOut();
+      case 'pin':
+        {
+          final s = await SharedPreferences.getInstance();
+          final on = !(s.getBool('pin') ?? true);
+          await s.setBool('pin', on);
+          try { await windowManager.setAlwaysOnBottom(on); } catch (_) {}
+          snack(on ? 'Окно закреплено на рабочем столе' : 'Окно откреплено');
+        }
+      case 'auto':
+        {
+          final on = !(await autostartOn());
+          await setAutostart(on);
+          snack(on ? 'Будет запускаться вместе с Windows' : 'Автозапуск выключен');
+        }
+    }
+  }
+
+  // ----- интерфейс -----
+  Widget tile(String label, Color dot, String val, String unit) => Expanded(
+        child: glass(
+          fill: glassFill2,
+          p: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(width: 11, height: 11, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+              const SizedBox(width: 9),
+              Flexible(child: Text(label, style: const TextStyle(color: mute, fontSize: 15), overflow: TextOverflow.ellipsis)),
+            ]),
+            const SizedBox(height: 2),
+            Padding(
+              padding: const EdgeInsets.only(left: 18),
+              child: FittedBox(
+                fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                child: Text.rich(TextSpan(text: val, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w500), children: [
+                  TextSpan(text: ' $unit', style: const TextStyle(fontSize: 20)),
+                ])),
+              ),
+            ),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = totals();
+    final email = sb.auth.currentUser?.email ?? '';
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: RefreshIndicator(
+          onRefresh: () async { await load(); await loadProducts(); },
+          child: ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
+            Row(children: [
+              IconButton(onPressed: () => setDay(day.subtract(const Duration(days: 1))), icon: const Icon(Icons.chevron_left, color: mute), tooltip: 'Предыдущий день'),
+              Expanded(
+                child: TextButton(
+                  onPressed: () async {
+                    final d = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(2020), lastDate: DateTime(2100));
+                    if (d != null) setDay(d);
+                  },
+                  child: Text(nice(day), style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              IconButton(onPressed: () => setDay(day.add(const Duration(days: 1))), icon: const Icon(Icons.chevron_right, color: mute), tooltip: 'Следующий день'),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_horiz, color: mute),
+                onSelected: menu,
+                itemBuilder: (c) => [
+                  const PopupMenuItem(value: 'hist', child: Text('История')),
+                  const PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
+                  if (entries.isNotEmpty) const PopupMenuItem(value: 'clear', child: Text('Очистить день')),
+                  if (Platform.isWindows) const PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
+                  if (Platform.isWindows) const PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
+                  PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
+                ],
+              ),
+            ]),
+            const SizedBox(height: 6),
+            glass(
+              r: 34, p: const EdgeInsets.all(16),
+              child: Column(children: [
+                Row(children: [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')]),
+                const SizedBox(height: 12),
+                Row(children: [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')]),
+                const SizedBox(height: 14),
+                RawAutocomplete<Map<String, dynamic>>(
+                  textEditingController: nameC,
+                  focusNode: nameF,
+                  optionsBuilder: (v) {
+                    final q = v.text.trim().toLowerCase();
+                    if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
+                    return products.where((p) => '${p['name']}'.toLowerCase().contains(q)).take(6);
+                  },
+                  displayStringForOption: (p) => '${p['name']}',
+                  onSelected: (_) => gramsF.requestFocus(),
+                  fieldViewBuilder: (c, ctl, fn, _) => TextField(
+                    controller: ctl, focusNode: fn, decoration: deco('Продукт', icon: Icons.search),
+                    textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
+                  ),
+                  optionsViewBuilder: (c, onSel, opts) => Align(
+                    alignment: Alignment.topLeft,
+                    child: Material(
+                      color: const Color(0xF22A3450),
+                      borderRadius: BorderRadius.circular(18),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 260, maxWidth: 380),
+                        child: ListView(padding: const EdgeInsets.all(6), shrinkWrap: true, children: [
+                          for (final p in opts)
+                            ListTile(
+                              dense: true,
+                              title: Text('${p['name']}'),
+                              trailing: Text('${fk(dn(p['kcal']))} ккал/100 г', style: const TextStyle(color: mute, fontSize: 12)),
+                              onTap: () => onSel(p),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: gramsC, focusNode: gramsF,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г'),
+                  onSubmitted: (_) => add(),
+                ),
+                const SizedBox(height: 14),
+                BigButton(label: searching ? 'Ищу…' : 'Добавить', icon: Icons.add, busy: searching, onTap: add),
+              ]),
+            ),
+            if (err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(err!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFB0B6)))),
+            if (entries.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              glass(
+                r: 26, p: const EdgeInsets.all(6),
+                child: Column(children: [
+                  for (final e in entries)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => edit(e),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 2, 8),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
+                              Text('${f1(e.grams)} г · Б ${f1(e.p)} · Ж ${f1(e.f)} · У ${f1(e.c)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: mute, fontSize: 13)),
+                            ]),
+                          ),
+                          Text('${fk(e.k)} ккал'),
+                          IconButton(onPressed: () => remove(e), tooltip: 'Удалить', icon: const Icon(Icons.close, size: 20, color: mute)),
+                        ]),
+                      ),
+                    ),
+                ]),
+              ),
+            ] else if (loaded)
+              const Padding(padding: EdgeInsets.only(top: 16), child: Text('За этот день записей нет', textAlign: TextAlign.center, style: TextStyle(color: mute))),
+            const Padding(
+              padding: EdgeInsets.only(top: 14),
+              child: Text('Данные о продуктах: Open Food Facts. Проверяйте по упаковке.', textAlign: TextAlign.center, style: TextStyle(color: mute, fontSize: 12)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- окно записи ----------
+class EntryOut {
+  final bool delete, save;
+  final String name;
+  final double grams;
+  final Per100 v;
+  EntryOut(this.name, this.grams, this.v, this.save, {this.delete = false});
+}
+
+class EntryDialog extends StatefulWidget {
+  final String title, note, name;
+  final double? grams;
+  final Per100? v;
+  final String? source;
+  final bool edit;
+  const EntryDialog({super.key, required this.title, required this.note, required this.name, this.grams, this.v, this.source, this.edit = false});
+  @override
+  State<EntryDialog> createState() => _EntryDialogState();
+}
+
+class _EntryDialogState extends State<EntryDialog> {
+  late final n = TextEditingController(text: widget.name);
+  late final g = TextEditingController(text: widget.grams == null ? '' : f1(widget.grams!));
+  late final p = TextEditingController(text: widget.v == null ? '' : f1(widget.v!.p));
+  late final f = TextEditingController(text: widget.v == null ? '' : f1(widget.v!.f));
+  late final c = TextEditingController(text: widget.v == null ? '' : f1(widget.v!.c));
+  late final k = TextEditingController(text: widget.v == null ? '' : fk(widget.v!.k));
+  late bool save = !widget.edit;
+  String? warn;
+
+  Per100 get v => Per100(parseNum(p.text) ?? double.nan, parseNum(f.text) ?? double.nan, parseNum(c.text) ?? double.nan, parseNum(k.text) ?? double.nan);
+
+  Widget field(TextEditingController ctl, String label, {Color? dot, bool number = true, bool autofocus = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextField(
+          controller: ctl, autofocus: autofocus,
+          keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+          onChanged: (_) => setState(() => warn = null),
+          decoration: InputDecoration(
+            labelText: label,
+            prefixIcon: dot == null ? null : Padding(padding: const EdgeInsets.all(14), child: Container(width: 10, height: 10, decoration: BoxDecoration(color: dot, shape: BoxShape.circle))),
+            prefixIconConstraints: const BoxConstraints(minWidth: 38),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+          ),
+        ),
+      );
+
+  void submit() {
+    final name = n.text.trim(), grams = parseNum(g.text) ?? 0, vv = v;
+    if (name.isEmpty) return setState(() => warn = 'Введите название.');
+    if (grams <= 0) return setState(() => warn = 'Введите граммовку.');
+    if (!vv.ok) return setState(() => warn = 'Проверьте значения: числа не меньше 0, сумма БЖУ не больше 100 г, калорий не больше 950.');
+    Navigator.pop(context, EntryOut(name, grams, vv, save));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final grams = parseNum(g.text) ?? 0, vv = v, m = grams / 100;
+    final preview = grams > 0 && vv.ok
+        ? 'На ${f1(grams)} г: Б ${f1(vv.p * m)} · Ж ${f1(vv.f * m)} · У ${f1(vv.c * m)} · ${fk(vv.k * m)} ккал'
+        : 'Заполните граммовку и значения на 100 г (дробные — через запятую).';
+    final noValues = widget.v == null;
+    return AlertDialog(
+      backgroundColor: const Color(0xF5242D42),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(widget.note, style: const TextStyle(color: mute))),
+            field(n, 'Продукт', number: false),
+            field(g, 'Граммовка, г'),
+            Row(children: [Expanded(child: field(p, 'Белки / 100 г', dot: cP, autofocus: noValues)), const SizedBox(width: 8), Expanded(child: field(f, 'Жиры / 100 г', dot: cF))]),
+            Row(children: [Expanded(child: field(c, 'Углеводы / 100 г', dot: cC)), const SizedBox(width: 8), Expanded(child: field(k, 'Ккал / 100 г', dot: cK))]),
+            Container(
+              width: double.infinity, padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: glassFill, borderRadius: BorderRadius.circular(14)),
+              child: Text(preview, style: const TextStyle(fontSize: 13)),
+            ),
+            if (widget.source != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Источник: ${widget.source}', style: const TextStyle(color: mute, fontSize: 12))),
+            if (warn != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(warn!, style: const TextStyle(color: Color(0xFFFFB0B6)))),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
+              value: save, onChanged: (x) => setState(() => save = x ?? false),
+              title: const Text('Сохранить в «Мои продукты»'),
+            ),
+          ]),
+        ),
+      ),
+      actions: [
+        if (widget.edit)
+          TextButton(
+            onPressed: () => Navigator.pop(context, EntryOut('', 0, const Per100(0, 0, 0, 0), false, delete: true)),
+            child: const Text('Удалить', style: TextStyle(color: Color(0xFFFF7A85))),
+          ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        FilledButton(onPressed: submit, child: Text(widget.edit ? 'Сохранить' : 'Добавить')),
+      ],
+    );
+  }
+}

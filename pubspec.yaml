@@ -1,0 +1,21 @@
+name: kbzhu
+description: Минималистичный трекер КБЖУ с синхронизацией и виджетом.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  supabase_flutter: ^2.5.0
+  http: ^1.2.0
+  home_widget: ^0.6.0
+  window_manager: ^0.4.0
+  shared_preferences: ^2.2.0
+
+flutter:
+  uses-material-design: true
