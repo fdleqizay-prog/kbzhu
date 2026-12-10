@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:home_widget/home_widget.dart';
@@ -111,7 +112,7 @@ Future<List<Found>?> searchOff(String q) async {
   try {
     final r = await http.get(
       Uri.https('search.openfoodfacts.org', '/search', {'q': q, 'page_size': '30', 'langs': 'ru', 'fields': _offFields}),
-      headers: _offHeaders,
+      headers: kIsWeb ? null : _offHeaders,
     ).timeout(const Duration(seconds: 10));
     if (r.statusCode == 200) {
       answered = true;
@@ -126,7 +127,7 @@ Future<List<Found>?> searchOff(String q) async {
         'search_terms': q, 'search_simple': '1', 'action': 'process', 'json': '1',
         'page_size': '30', 'lc': 'ru', 'fields': _offFields,
       }),
-      headers: _offHeaders,
+      headers: kIsWeb ? null : _offHeaders,
     ).timeout(const Duration(seconds: 15));
     if (r.statusCode == 200) {
       final j = jsonDecode(utf8.decode(r.bodyBytes));
@@ -140,7 +141,7 @@ Future<List<Found>?> searchOff(String q) async {
 Future<Found?> offByBarcode(String code) async {
   final r = await http.get(
     Uri.https('world.openfoodfacts.org', '/api/v2/product/$code.json', {'fields': _offFields}),
-    headers: _offHeaders,
+    headers: kIsWeb ? null : _offHeaders,
   ).timeout(const Duration(seconds: 15));
   if (r.statusCode == 404) return null;
   if (r.statusCode != 200) throw Exception('http ${r.statusCode}');
@@ -283,7 +284,7 @@ Future<void> initTray() async {
 }
 
 Future<void> updateTray() async {
-  if (!Platform.isWindows) return;
+  if (!isWin) return;
   try {
     await tray.trayManager.setContextMenu(tray.Menu(items: [
       tray.MenuItem(key: 'show', label: 'Показать'),
@@ -332,7 +333,7 @@ Future<void> setAutostart(bool on) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadLook();
-  if (Platform.isWindows) await setupWindow();
+  if (isWin) await setupWindow();
   if (supaUrl.isNotEmpty) await Supabase.initialize(url: supaUrl, anonKey: supaKey);
   runApp(const App());
 }
@@ -354,7 +355,7 @@ class App extends StatelessWidget {
           brightness: Brightness.dark,
           colorScheme: ColorScheme.fromSeed(seedColor: l.t.accent, brightness: Brightness.dark),
           scaffoldBackgroundColor: Colors.transparent,
-          fontFamily: Platform.isWindows ? 'Segoe UI' : null,
+          fontFamily: isWin ? 'Segoe UI' : null,
         ),
         home: const Shell(),
       ));
@@ -391,7 +392,7 @@ class Shell extends StatelessWidget {
           ),
           child: SafeArea(
             child: Column(children: [
-              if (Platform.isWindows)
+              if (isWin)
                 ValueListenableBuilder<bool>(valueListenable: widgetMode, builder: (c, w, _) => w ? const SizedBox.shrink() : const WinBar()),
               Expanded(
                 child: supaUrl.isEmpty
@@ -438,7 +439,7 @@ class _AuthState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows && widgetMode.value) setWidgetMode(false);
+    if (isWin && widgetMode.value) setWidgetMode(false);
   }
   bool signUp = false, busy = false;
   String? err;
@@ -581,7 +582,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool roomyOpen = false;
 
   Future<void> fitWidget() async {
-    if (!(Platform.isWindows && widgetMode.value) || roomyOpen) return;
+    if (!(isWin && widgetMode.value) || roomyOpen) return;
     final sz = cardKey.currentContext?.size;
     if (sz == null) return;
     final s = look.value.scale;
@@ -594,7 +595,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   /// В режиме виджета временно увеличивает окно для списков и диалогов.
   Future<void> roomy(Future<void> Function() f) async {
-    final w = Platform.isWindows && widgetMode.value;
+    final w = isWin && widgetMode.value;
     if (w) {
       roomyOpen = true;
       final s = look.value.scale;
@@ -658,7 +659,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   // ----- Android-виджет -----
   Future<void> setupWidget() async {
-    if (!Platform.isAndroid) return;
+    if (!isAndroid) return;
     try {
       var r = await sb.from('widget_keys').select('key').maybeSingle();
       r ??= await sb.from('widget_keys').insert({}).select('key').single();
@@ -671,7 +672,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> pushWidget() async {
-    if (!Platform.isAndroid) return;
+    if (!isAndroid) return;
     try {
       final t = totals();
       await HomeWidget.saveWidgetData<String>('p', f1(t[0]));
@@ -905,7 +906,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
-    if (Platform.isAndroid) {
+    if (isAndroid) {
       try {
         await HomeWidget.saveWidgetData<String>('wkey', null);
         await HomeWidget.saveWidgetData<String>('date', null);
@@ -965,7 +966,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       );
 
-  Widget maybeDrag(Widget w) => Platform.isWindows && widgetMode.value ? DragToMoveArea(child: w) : w;
+  Widget maybeDrag(Widget w) => isWin && widgetMode.value ? DragToMoveArea(child: w) : w;
 
   Widget card(List<double> t, {bool compact = false}) {
     return glass(
@@ -991,7 +992,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   fieldViewBuilder: (c, ctl, fn, _) => TextField(
                     controller: ctl, focusNode: fn,
                     decoration: deco('Продукт', icon: Icons.search,
-                        suffixIcon: Platform.isAndroid
+                        suffixIcon: isAndroid || kIsWeb
                             ? IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: const Icon(Icons.qr_code_scanner, color: mute))
                             : null),
                     textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
@@ -1033,7 +1034,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final t = totals();
     final email = sb.auth.currentUser?.email ?? '';
-    if (Platform.isWindows && widgetMode.value && !roomyOpen) {
+    if (isWin && widgetMode.value && !roomyOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) => fitWidget());
       return Align(
         alignment: Alignment.topLeft,
@@ -1043,7 +1044,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       );
     }
-    if (Platform.isWindows && widgetMode.value) {
+    if (isWin && widgetMode.value) {
       return Align(alignment: Alignment.topLeft, child: Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 340, child: card(t, compact: true))));
     }
     return Center(
@@ -1072,9 +1073,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   const PopupMenuItem(value: 'hist', child: Text('История')),
                   const PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
                   if (entries.isNotEmpty) const PopupMenuItem(value: 'clear', child: Text('Очистить день')),
-                  if (Platform.isWindows) const PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
-                  if (Platform.isWindows) const PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
-                  if (Platform.isWindows) const PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
+                  if (isWin) const PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
+                  if (isWin) const PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
+                  if (isWin) const PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
                   PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
                 ],
               ),

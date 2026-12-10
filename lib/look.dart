@@ -1,10 +1,14 @@
 // Внешний вид: тема, размер интерфейса, прозрачность окна и виджета.
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
+
+bool get isWin => !kIsWeb && Platform.isWindows;
+bool get isAndroid => !kIsWeb && Platform.isAndroid;
 
 class ThemeSpec {
   final String name;
@@ -62,13 +66,13 @@ Future<void> setLook(Look l) async {
 }
 
 Future<void> applyWindowOpacity() async {
-  if (!Platform.isWindows) return;
+  if (!isWin) return;
   try { await windowManager.setOpacity(look.value.opacity.clamp(.3, 1.0)); } catch (_) {}
 }
 
 /// Цвет и прозрачность фона виджета на телефоне.
 Future<void> syncWidgetLook() async {
-  if (!Platform.isAndroid) return;
+  if (!isAndroid) return;
   try {
     await HomeWidget.saveWidgetData<String>('bg_color', '${look.value.t.widget}');
     await HomeWidget.saveWidgetData<String>('bg_alpha', '${(look.value.widgetAlpha * 255).round()}');
@@ -155,7 +159,7 @@ class LookDialog extends StatelessWidget {
                   label: '${(l.scale * 100).round()}%',
                   onChanged: (v) => setLook(l.copy(scale: double.parse(v.toStringAsFixed(2)))),
                 ),
-                if (Platform.isWindows) ...[
+                if (isWin) ...[
                   title('Прозрачность окна: ${(100 - l.opacity * 100).round()}%'),
                   Slider(
                     value: l.opacity, min: .3, max: 1, divisions: 14,
@@ -163,7 +167,7 @@ class LookDialog extends StatelessWidget {
                   ),
                   const Text('Сквозь окно будет виден рабочий стол.', style: TextStyle(fontSize: 12, color: Color(0x99E8EEFA))),
                 ],
-                if (Platform.isAndroid) ...[
+                if (isAndroid) ...[
                   title('Прозрачность виджета: ${(100 - l.widgetAlpha * 100).round()}%'),
                   Slider(
                     value: l.widgetAlpha, min: 0, max: 1, divisions: 20,
