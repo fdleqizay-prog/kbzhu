@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'foods.dart';
+
 // Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
 const supaUrl = String.fromEnvironment('SUPABASE_URL');
 const supaKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -65,23 +67,15 @@ class Entry {
 }
 
 class Found {
-  final String name, code;
+  final String name, src;
   final Per100 v;
-  Found(this.name, this.v, this.code);
+  Found(this.name, this.v, this.src);
 }
 
-// Поиск в Open Food Facts (значения на 100 г).
-Future<List<Found>> searchOff(String q) async {
-  final uri = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
-    'search_terms': q, 'search_simple': '1', 'action': 'process', 'json': '1',
-    'page_size': '30', 'lc': 'ru', 'fields': 'code,product_name,product_name_ru,brands,nutriments',
-  });
-  final r = await http.get(uri, headers: {'User-Agent': 'KBZHU/1.0 (personal tracker)'})
-      .timeout(const Duration(seconds: 15));
-  if (r.statusCode != 200) throw Exception('http ${r.statusCode}');
-  final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+// Разбор товаров Open Food Facts (значения на 100 г).
+List<Found> _parseOff(List items) {
   final out = <Found>[];
-  for (final x in (j['products'] as List? ?? const [])) {
+  for (final x in items) {
     if (x is! Map) continue;
     final n = (x['nutriments'] as Map?) ?? const {};
     double? g(String key) => n[key] == null ? null : double.tryParse('${n[key]}');
@@ -94,11 +88,119 @@ Future<List<Found>> searchOff(String q) async {
     var nm = '${x['product_name_ru'] ?? ''}'.trim();
     if (nm.isEmpty) nm = '${x['product_name'] ?? ''}'.trim();
     if (nm.isEmpty || !v.ok) continue;
-    final brand = '${x['brands'] ?? ''}'.split(',').first.trim();
-    out.add(Found(brand.isEmpty ? nm : '$nm · $brand', v, '${x['code'] ?? ''}'));
+    var brand = x['brands'];
+    if (brand is List) brand = brand.isEmpty ? '' : brand.first;
+    final b = '${brand ?? ''}'.split(',').first.trim();
+    final code = '${x['code'] ?? ''}';
+    out.add(Found(b.isEmpty ? nm : '$nm · $b', v, 'Open Food Facts${code.isEmpty ? '' : ' #$code'}'));
     if (out.length >= 10) break;
   }
   return out;
+}
+
+const _offHeaders = {'User-Agent': 'KBZHU/1.0 (personal nutrition tracker)'};
+const _offFields = 'code,product_name,product_name_ru,brands,nutriments';
+
+/// Поиск в Open Food Facts: сначала быстрый новый сервер, затем старый.
+/// null — база не ответила.
+Future<List<Found>?> searchOff(String q) async {
+  var answered = false;
+  try {
+    final r = await http.get(
+      Uri.https('search.openfoodfacts.org', '/search', {'q': q, 'page_size': '30', 'langs': 'ru', 'fields': _offFields}),
+      headers: _offHeaders,
+    ).timeout(const Duration(seconds: 10));
+    if (r.statusCode == 200) {
+      answered = true;
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      final res = _parseOff((j is Map ? j['hits'] : null) as List? ?? const []);
+      if (res.isNotEmpty) return res;
+    }
+  } catch (_) {}
+  try {
+    final r = await http.get(
+      Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
+        'search_terms': q, 'search_simple': '1', 'action': 'process', 'json': '1',
+        'page_size': '30', 'lc': 'ru', 'fields': _offFields,
+      }),
+      headers: _offHeaders,
+    ).timeout(const Duration(seconds: 15));
+    if (r.statusCode == 200) {
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      return _parseOff((j is Map ? j['products'] : null) as List? ?? const []);
+    }
+  } catch (_) {}
+  return answered ? <Found>[] : null;
+}
+
+// Список выбора: справочник сразу, Open Food Facts — по мере ответа.
+class PickSheet extends StatefulWidget {
+  final List<Found> local;
+  final Future<List<Found>?> remote;
+  const PickSheet({super.key, required this.local, required this.remote});
+  @override
+  State<PickSheet> createState() => _PickSheetState();
+}
+
+class _PickSheetState extends State<PickSheet> {
+  List<Found>? rem;
+  bool done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.remote.then((r) {
+      if (mounted) setState(() { rem = r; done = true; });
+    });
+  }
+
+  Widget tile(Found x) => ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text(x.name),
+        subtitle: Text('Б ${f1(x.v.p)} · Ж ${f1(x.v.f)} · У ${f1(x.v.c)} · ${fk(x.v.k)} ккал', style: const TextStyle(color: mute)),
+        onTap: () => Navigator.pop(context, x),
+      );
+
+  Widget label(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(t, style: const TextStyle(color: mute, fontSize: 13, fontWeight: FontWeight.w600)),
+      );
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * .85),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 12, 8, 12), children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Text('Выберите продукт', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 2, 16, 0),
+              child: Text('Значения на 100 г', style: TextStyle(color: mute)),
+            ),
+            if (widget.local.isNotEmpty) ...[label('Справочник'), ...widget.local.map(tile)],
+            label('Open Food Facts'),
+            if (!done)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 6, 16, 6),
+                child: Row(children: [
+                  SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  SizedBox(width: 12),
+                  Text('Ищу…', style: TextStyle(color: mute)),
+                ]),
+              )
+            else if (rem == null)
+              const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Сервер сейчас не отвечает. Выберите из справочника или введите вручную.', style: TextStyle(color: mute)))
+            else if (rem!.isEmpty)
+              const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Ничего не нашлось.', style: TextStyle(color: mute)))
+            else
+              ...rem!.map(tile),
+            const Divider(height: 20),
+            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Ввести вручную'), onTap: () => Navigator.pop(context, 'manual')),
+          ]),
+        ),
+      );
 }
 
 // ---------- Windows window ----------
@@ -462,42 +564,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await insertEntry('${saved['name']}', g, Per100.of(saved), (saved['source'] as String?) ?? 'Мои продукты');
       return clearInputs();
     }
-    setState(() => searching = true);
-    List<Found>? res;
-    try { res = await searchOff(name); } catch (_) {}
-    if (!mounted) return;
-    setState(() => searching = false);
-    if (res == null) return manual(name, g, 'Нет связи с Open Food Facts — введите значения на 100 г с упаковки.');
-    if (res.isEmpty) return manual(name, g, 'В Open Food Facts ничего не нашлось — введите значения на 100 г с упаковки.');
-    final list = res;
+    final local = localFoods(name).map((f) => Found(f.name, Per100(f.p, f.f, f.c, f.k), f.src)).toList();
+    final remote = searchOff(name);
     final pick = await showModalBottomSheet<Object>(
       context: context,
       backgroundColor: const Color(0xF2242D42),
       isScrollControlled: true,
-      builder: (c) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .8),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(12), children: [
-            const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text('Выберите продукт', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
-            const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 8), child: Text('Найдено в Open Food Facts, значения на 100 г', style: TextStyle(color: mute))),
-            for (final x in list)
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                title: Text(x.name),
-                subtitle: Text('Б ${f1(x.v.p)} · Ж ${f1(x.v.f)} · У ${f1(x.v.c)} · ${fk(x.v.k)} ккал', style: const TextStyle(color: mute)),
-                onTap: () => Navigator.pop(c, x),
-              ),
-            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Ввести вручную'), onTap: () => Navigator.pop(c, 'manual')),
-          ]),
-        ),
-      ),
+      builder: (c) => PickSheet(local: local, remote: remote),
     );
     if (!mounted || pick == null) return;
     if (pick is Found) {
       final out = await showEntryDialog(EntryDialog(
-        title: 'Проверьте значения', note: 'При необходимости поправьте по упаковке.',
-        name: pick.name, grams: g, v: pick.v, source: 'Open Food Facts${pick.code.isEmpty ? '' : ' #${pick.code}'}'));
-      if (out != null) await saveNew(out, 'Open Food Facts${pick.code.isEmpty ? '' : ' #${pick.code}'}');
+          title: 'Проверьте значения', note: 'При необходимости поправьте по упаковке.',
+          name: pick.name, grams: g, v: pick.v, source: pick.src));
+      if (out != null) await saveNew(out, pick.src);
     } else {
       await manual(name, g, 'Введите значения на 100 г с упаковки.');
     }
@@ -624,7 +704,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           content: SizedBox(
             width: 360,
             child: products.isEmpty
-                ? const Text('Здесь появятся продукты, сохранённые с галочкой «Сохранить в мои продукты».')
+                ? const Text('Здесь появятся продукты, сохранённые с галочкой «Запомнить продукт».')
                 : ListView(shrinkWrap: true, children: [
                     for (final p in [...products])
                       ListTile(
@@ -875,8 +955,10 @@ class _EntryDialogState extends State<EntryDialog> {
           onChanged: (_) => setState(() => warn = null),
           decoration: InputDecoration(
             labelText: label,
-            prefixIcon: dot == null ? null : Padding(padding: const EdgeInsets.all(14), child: Container(width: 10, height: 10, decoration: BoxDecoration(color: dot, shape: BoxShape.circle))),
-            prefixIconConstraints: const BoxConstraints(minWidth: 38),
+            labelStyle: dot == null ? null : TextStyle(color: dot),
+            floatingLabelStyle: dot == null ? null : TextStyle(color: dot),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
@@ -898,6 +980,7 @@ class _EntryDialogState extends State<EntryDialog> {
         : 'Заполните граммовку и значения на 100 г (дробные — через запятую).';
     final noValues = widget.v == null;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
       backgroundColor: const Color(0xF5242D42),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       title: Text(widget.title),
@@ -908,8 +991,9 @@ class _EntryDialogState extends State<EntryDialog> {
             if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(widget.note, style: const TextStyle(color: mute))),
             field(n, 'Продукт', number: false),
             field(g, 'Граммовка, г'),
-            Row(children: [Expanded(child: field(p, 'Белки / 100 г', dot: cP, autofocus: noValues)), const SizedBox(width: 8), Expanded(child: field(f, 'Жиры / 100 г', dot: cF))]),
-            Row(children: [Expanded(child: field(c, 'Углеводы / 100 г', dot: cC)), const SizedBox(width: 8), Expanded(child: field(k, 'Ккал / 100 г', dot: cK))]),
+            const Padding(padding: EdgeInsets.fromLTRB(4, 2, 4, 8), child: Text('На 100 г продукта:', style: TextStyle(color: mute, fontSize: 13))),
+            Row(children: [Expanded(child: field(p, 'Белки', dot: cP, autofocus: noValues)), const SizedBox(width: 8), Expanded(child: field(f, 'Жиры', dot: cF))]),
+            Row(children: [Expanded(child: field(c, 'Углеводы', dot: cC)), const SizedBox(width: 8), Expanded(child: field(k, 'Ккал', dot: cK))]),
             Container(
               width: double.infinity, padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: glassFill, borderRadius: BorderRadius.circular(14)),
@@ -920,7 +1004,7 @@ class _EntryDialogState extends State<EntryDialog> {
             CheckboxListTile(
               contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
               value: save, onChanged: (x) => setState(() => save = x ?? false),
-              title: const Text('Сохранить в «Мои продукты»'),
+              title: const Text('Запомнить продукт'),
             ),
           ]),
         ),
