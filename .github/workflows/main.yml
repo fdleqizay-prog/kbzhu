@@ -92,6 +92,49 @@ jobs:
           name: windows
           path: KBZHU-*.zip
 
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Подготовка проекта
+        run: |
+          flutter create --org ru.kbzhu --project-name kbzhu --platforms web .
+          rm -rf test
+          sed -i 's|<title>[^<]*</title>|<title>КБЖУ</title>|; s|content="kbzhu"|content="КБЖУ"|g' web/index.html
+      - name: Сборка сайта
+        env:
+          SB_URL_RAW: ${{ secrets.SUPABASE_URL }}
+          SB_KEY_RAW: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          SB_URL=$(printf '%s' "$SB_URL_RAW" | grep -oE 'https://[^[:space:]"]+' | head -1 | sed 's:/*$::')
+          SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
+          if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
+          if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
+          cp build/web/index.html build/web/404.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  site:
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
   release:
     needs: [android, windows]
     runs-on: ubuntu-latest
@@ -109,4 +152,5 @@ jobs:
           files: out/*
           body: |
             **Windows:** скачайте `KBZHU-${{ inputs.version }}-windows.zip`, распакуйте и запустите `KBZHU.exe` из папки.
+            **Сайт (iPhone и любой браузер):** https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
             **Android:** скачайте `KBZHU-${{ inputs.version }}-android.apk` на телефоне и установите. Обновление ставится поверх старой версии, записи сохраняются.
