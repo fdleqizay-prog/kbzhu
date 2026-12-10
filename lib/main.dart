@@ -11,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'foods.dart';
+import 'look.dart';
 
 // Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
 const supaUrl = String.fromEnvironment('SUPABASE_URL');
@@ -225,6 +226,7 @@ Future<void> setupWindow() async {
     final x = prefs.getDouble('wx'), y = prefs.getDouble('wy');
     if (x != null && y != null) await windowManager.setPosition(Offset(x, y));
     await windowManager.show();
+    await applyWindowOpacity();
     if (prefs.getBool('pin') ?? true) {
       try { await windowManager.setAlwaysOnBottom(true); } catch (_) {}
     }
@@ -246,6 +248,7 @@ Future<void> setAutostart(bool on) async {
 // ---------- app ----------
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadLook();
   if (Platform.isWindows) await setupWindow();
   if (supaUrl.isNotEmpty) await Supabase.initialize(url: supaUrl, anonKey: supaKey);
   runApp(const App());
@@ -254,8 +257,11 @@ Future<void> main() async {
 class App extends StatelessWidget {
   const App({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<Look>(
+      valueListenable: look,
+      builder: (context, l, _) => MaterialApp(
         title: 'КБЖУ',
+        builder: (c, child) => scaled(c, child ?? const SizedBox()),
         debugShowCheckedModeBanner: false,
         locale: const Locale('ru'),
         supportedLocales: const [Locale('ru')],
@@ -263,12 +269,12 @@ class App extends StatelessWidget {
         theme: ThemeData(
           useMaterial3: true,
           brightness: Brightness.dark,
-          colorScheme: ColorScheme.fromSeed(seedColor: cK, brightness: Brightness.dark),
+          colorScheme: ColorScheme.fromSeed(seedColor: l.t.accent, brightness: Brightness.dark),
           scaffoldBackgroundColor: Colors.transparent,
           fontFamily: Platform.isWindows ? 'Segoe UI' : null,
         ),
         home: const Shell(),
-      );
+      ));
 }
 
 Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), Color fill = glassFill}) =>
@@ -293,11 +299,12 @@ InputDecoration deco(String hint, {IconData? icon, String? suffix}) {
 class Shell extends StatelessWidget {
   const Shell({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ValueListenableBuilder<Look>(
+      valueListenable: look,
+      builder: (context, l, _) => Scaffold(
         body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft,
-                colors: [Color(0xFF4A5B80), Color(0xFF242E44), Color(0xFF1B2232), Color(0xFF34446A)]),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: l.t.bg),
           ),
           child: SafeArea(
             child: Column(children: [
@@ -314,7 +321,7 @@ class Shell extends StatelessWidget {
             ]),
           ),
         ),
-      );
+      ));
 }
 
 class WinBar extends StatelessWidget {
@@ -415,14 +422,16 @@ class BigButton extends StatelessWidget {
   final IconData? icon;
   const BigButton({super.key, required this.label, required this.onTap, this.busy = false, this.icon});
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => ValueListenableBuilder<Look>(
+      valueListenable: look,
+      builder: (context, l, _) => Material(
         color: Colors.transparent,
         child: Ink(
           height: 60,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: glassEdge),
-            gradient: const LinearGradient(colors: [Color(0x29FFFFFF), Color(0x4DA98BFF)]),
+            gradient: LinearGradient(colors: [const Color(0x29FFFFFF), l.t.accent.withAlpha(0x4D)]),
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(24),
@@ -437,7 +446,7 @@ class BigButton extends StatelessWidget {
             ),
           ),
         ),
-      );
+      ));
 }
 
 // ---------- главный экран ----------
@@ -521,6 +530,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await HomeWidget.saveWidgetData<String>('url', supaUrl);
       await HomeWidget.saveWidgetData<String>('anon', supaKey);
       await HomeWidget.saveWidgetData<String>('wkey', '${r['key']}');
+      await syncWidgetLook();
       await pushWidget();
     } catch (_) {}
   }
@@ -742,6 +752,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> menu(String v) async {
     switch (v) {
+      case 'look': await showDialog(context: context, builder: (_) => const LookDialog()); return;
       case 'hist': return history();
       case 'prod': return productsDialog();
       case 'clear': return clearDay();
@@ -814,6 +825,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 icon: const Icon(Icons.more_horiz, color: mute),
                 onSelected: menu,
                 itemBuilder: (c) => [
+                  const PopupMenuItem(value: 'look', child: Text('Внешний вид')),
                   const PopupMenuItem(value: 'hist', child: Text('История')),
                   const PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
                   if (entries.isNotEmpty) const PopupMenuItem(value: 'clear', child: Text('Очистить день')),

@@ -88,6 +88,10 @@ class KbzhuWidget : AppWidgetProvider() {
             fun v(k: String): String = if (fresh) (prefs.getString(k, "0") ?: "0") else "0"
 
             val views = RemoteViews(context.packageName, R.layout.kbzhu_widget)
+            val bgColor = prefs.getString("bg_color", null)?.toLongOrNull()?.toInt() ?: 0xFF222B3E.toInt()
+            val bgAlpha = (prefs.getString("bg_alpha", null)?.toIntOrNull() ?: 230).coerceIn(0, 255)
+            views.setInt(R.id.bg, "setColorFilter", bgColor or 0xFF000000.toInt())
+            views.setInt(R.id.bg, "setImageAlpha", bgAlpha)
             views.setTextViewText(R.id.title, if (signedIn) "Сегодня" else "Войдите в приложение")
             views.setTextViewText(R.id.v_k, v("k") + " ккал")
             views.setTextViewText(R.id.v_p, v("p") + " г")
