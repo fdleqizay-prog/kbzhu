@@ -15,7 +15,11 @@ dependencies:
   http: ^1.2.0
   home_widget: ^0.6.0
   window_manager: ^0.4.0
+  tray_manager: ^0.2.0
+  mobile_scanner: ^5.2.0
   shared_preferences: ^2.2.0
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/tray.ico

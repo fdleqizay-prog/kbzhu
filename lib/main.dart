@@ -8,10 +8,12 @@ import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart';
 
 import 'foods.dart';
 import 'look.dart';
+import 'scan.dart';
 
 // Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
 const supaUrl = String.fromEnvironment('SUPABASE_URL');
@@ -134,6 +136,20 @@ Future<List<Found>?> searchOff(String q) async {
   return answered ? <Found>[] : null;
 }
 
+/// Товар по штрихкоду. null — не найден; исключение — нет связи.
+Future<Found?> offByBarcode(String code) async {
+  final r = await http.get(
+    Uri.https('world.openfoodfacts.org', '/api/v2/product/$code.json', {'fields': _offFields}),
+    headers: _offHeaders,
+  ).timeout(const Duration(seconds: 15));
+  if (r.statusCode == 404) return null;
+  if (r.statusCode != 200) throw Exception('http ${r.statusCode}');
+  final j = jsonDecode(utf8.decode(r.bodyBytes));
+  if (j is! Map || j['product'] is! Map) return null;
+  final res = _parseOff([j['product']]);
+  return res.isEmpty ? null : res.first;
+}
+
 // Список выбора: справочник сразу, Open Food Facts — по мере ответа.
 class PickSheet extends StatefulWidget {
   final List<Found> local;
@@ -215,12 +231,78 @@ class _WinSaver with WindowListener {
   }
 }
 
+// Режим виджета: только карточка, без значка на панели задач, значок в трее.
+final widgetMode = ValueNotifier<bool>(false);
+
+Future<void> setWidgetMode(bool on) async {
+  widgetMode.value = on;
+  try { (await SharedPreferences.getInstance()).setBool('widget_mode', on); } catch (_) {}
+  try {
+    await windowManager.setSkipTaskbar(on);
+    if (!on) await windowManager.setSize(const Size(400, 760));
+  } catch (_) {}
+  await updateTray();
+}
+
+class _Tray with tray.TrayListener {
+  Future<void> _show() async {
+    await windowManager.show();
+    await windowManager.focus();
+  }
+
+  @override
+  void onTrayIconMouseDown() => _show();
+
+  @override
+  void onTrayIconRightMouseDown() => tray.trayManager.popUpContextMenu();
+
+  @override
+  void onTrayMenuItemClick(tray.MenuItem item) async {
+    switch (item.key) {
+      case 'show':
+        await _show();
+      case 'hide':
+        await windowManager.hide();
+      case 'mode':
+        await setWidgetMode(!widgetMode.value);
+        await _show();
+      case 'quit':
+        try { await tray.trayManager.destroy(); } catch (_) {}
+        await windowManager.destroy();
+    }
+  }
+}
+
+Future<void> initTray() async {
+  try {
+    await tray.trayManager.setIcon('assets/tray.ico');
+    await tray.trayManager.setToolTip('КБЖУ');
+    tray.trayManager.addListener(_Tray());
+    await updateTray();
+  } catch (_) {}
+}
+
+Future<void> updateTray() async {
+  if (!Platform.isWindows) return;
+  try {
+    await tray.trayManager.setContextMenu(tray.Menu(items: [
+      tray.MenuItem(key: 'show', label: 'Показать'),
+      tray.MenuItem(key: 'hide', label: 'Скрыть'),
+      tray.MenuItem.separator(),
+      tray.MenuItem(key: 'mode', label: widgetMode.value ? 'Обычный режим' : 'Режим виджета'),
+      tray.MenuItem.separator(),
+      tray.MenuItem(key: 'quit', label: 'Выход'),
+    ]));
+  } catch (_) {}
+}
+
 Future<void> setupWindow() async {
   await windowManager.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  const opts = WindowOptions(
-    size: Size(400, 760), minimumSize: Size(340, 480), title: 'КБЖУ',
-    titleBarStyle: TitleBarStyle.hidden, backgroundColor: Color(0xFF1B2232),
+  widgetMode.value = prefs.getBool('widget_mode') ?? false;
+  final opts = WindowOptions(
+    size: widgetMode.value ? const Size(360, 470) : const Size(400, 760), minimumSize: const Size(220, 220), title: 'КБЖУ',
+    titleBarStyle: TitleBarStyle.hidden, backgroundColor: const Color(0xFF1B2232), skipTaskbar: widgetMode.value,
   );
   await windowManager.waitUntilReadyToShow(opts, () async {
     final x = prefs.getDouble('wx'), y = prefs.getDouble('wy');
@@ -232,6 +314,7 @@ Future<void> setupWindow() async {
     }
   });
   windowManager.addListener(_WinSaver());
+  await initTray();
 }
 
 const _runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
@@ -284,12 +367,12 @@ Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeIns
       child: child,
     );
 
-InputDecoration deco(String hint, {IconData? icon, String? suffix}) {
+InputDecoration deco(String hint, {IconData? icon, String? suffix, Widget? suffixIcon}) {
   final b = OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: const BorderSide(color: glassEdge));
   return InputDecoration(
     hintText: hint, hintStyle: const TextStyle(color: mute),
     prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.only(left: 14, right: 6), child: Icon(icon, color: mute)),
-    suffixText: suffix, filled: true, fillColor: glassFill2,
+    suffixText: suffix, suffixIcon: suffixIcon, filled: true, fillColor: glassFill2,
     border: b, enabledBorder: b,
     focusedBorder: b.copyWith(borderSide: const BorderSide(color: Color(0x997CC4FF))),
     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
@@ -308,7 +391,8 @@ class Shell extends StatelessWidget {
           ),
           child: SafeArea(
             child: Column(children: [
-              if (Platform.isWindows) const WinBar(),
+              if (Platform.isWindows)
+                ValueListenableBuilder<bool>(valueListenable: widgetMode, builder: (c, w, _) => w ? const SizedBox.shrink() : const WinBar()),
               Expanded(
                 child: supaUrl.isEmpty
                     ? const Center(child: Padding(padding: EdgeInsets.all(24),
@@ -350,6 +434,12 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthState extends State<AuthScreen> {
   final email = TextEditingController(), pass = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isWindows && widgetMode.value) setWidgetMode(false);
+  }
   bool signUp = false, busy = false;
   String? err;
 
@@ -475,11 +565,56 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     loadProducts();
     setupWidget();
     timer = Timer.periodic(const Duration(seconds: 60), (_) => tick());
+    widgetMode.addListener(_onMode);
+  }
+
+  void _onMode() {
+    if (!mounted) return;
+    _lastFit = null;
+    if (widgetMode.value && dkey(day) != dkey(today())) { day = today(); load(); }
+    setState(() {});
+  }
+
+  // ----- размер окна в режиме виджета -----
+  final cardKey = GlobalKey();
+  Size? _lastFit;
+  bool roomyOpen = false;
+
+  Future<void> fitWidget() async {
+    if (!(Platform.isWindows && widgetMode.value) || roomyOpen) return;
+    final sz = cardKey.currentContext?.size;
+    if (sz == null) return;
+    final s = look.value.scale;
+    final target = Size((sz.width + 12) * s, (sz.height + 12) * s);
+    final last = _lastFit;
+    if (last != null && (target.width - last.width).abs() < 1 && (target.height - last.height).abs() < 1) return;
+    _lastFit = target;
+    try { await windowManager.setSize(target); } catch (_) {}
+  }
+
+  /// В режиме виджета временно увеличивает окно для списков и диалогов.
+  Future<void> roomy(Future<void> Function() f) async {
+    final w = Platform.isWindows && widgetMode.value;
+    if (w) {
+      roomyOpen = true;
+      final s = look.value.scale;
+      try { await windowManager.setSize(Size(400 * s, 720 * s)); } catch (_) {}
+    }
+    try {
+      await f();
+    } finally {
+      if (w) {
+        roomyOpen = false;
+        _lastFit = null;
+        if (mounted) setState(() {});
+      }
+    }
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    widgetMode.removeListener(_onMode);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -574,6 +709,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await insertEntry('${saved['name']}', g, Per100.of(saved), (saved['source'] as String?) ?? 'Мои продукты');
       return clearInputs();
     }
+    await roomy(() => pickAndAdd(name, g));
+  }
+
+  Future<void> pickAndAdd(String name, double g) async {
     final local = localFoods(name).map((f) => Found(f.name, Per100(f.p, f.f, f.c, f.k), f.src)).toList();
     final remote = searchOff(name);
     final pick = await showModalBottomSheet<Object>(
@@ -590,6 +729,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (out != null) await saveNew(out, pick.src);
     } else {
       await manual(name, g, 'Введите значения на 100 г с упаковки.');
+    }
+  }
+
+  Future<void> scan() async {
+    final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanPage()));
+    if (code == null || !mounted) return;
+    snack('Ищу штрихкод $code…');
+    Found? f;
+    var failed = false;
+    try { f = await offByBarcode(code); } catch (_) { failed = true; }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    final g = parseNum(gramsC.text);
+    if (f != null) {
+      final out = await showEntryDialog(EntryDialog(
+          title: 'Проверьте значения', note: 'Найдено по штрихкоду. Укажите, сколько грамм съели.',
+          name: f.name, grams: g, v: f.v, source: f.src));
+      if (out != null) await saveNew(out, f.src);
+    } else {
+      final out = await showEntryDialog(EntryDialog(
+          title: 'Ввести вручную',
+          note: failed
+              ? 'Нет связи с Open Food Facts — введите значения на 100 г с упаковки.'
+              : 'Штрихкод $code не найден в Open Food Facts — введите значения на 100 г с упаковки.',
+          name: nameC.text.trim(), grams: g));
+      if (out != null) await saveNew(out, 'Ручной ввод');
     }
   }
 
@@ -752,6 +917,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> menu(String v) async {
     switch (v) {
+      case 'widget': await setWidgetMode(true); return;
       case 'look': await showDialog(context: context, builder: (_) => const LookDialog()); return;
       case 'hist': return history();
       case 'prod': return productsDialog();
@@ -799,10 +965,87 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       );
 
+  Widget maybeDrag(Widget w) => Platform.isWindows && widgetMode.value ? DragToMoveArea(child: w) : w;
+
+  Widget card(List<double> t, {bool compact = false}) {
+    return glass(
+              r: 34, p: const EdgeInsets.all(16),
+              child: Column(children: [
+                maybeDrag(Column(children: [
+                  Row(children: [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')]),
+                  const SizedBox(height: 12),
+                  Row(children: [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')]),
+                ])),
+                const SizedBox(height: 14),
+                RawAutocomplete<Map<String, dynamic>>(
+                  textEditingController: nameC,
+                  focusNode: nameF,
+                  optionsBuilder: (v) {
+                    final q = v.text.trim().toLowerCase();
+                    if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
+                    return products.where((p) => '${p['name']}'.toLowerCase().contains(q)).take(6);
+                  },
+                  displayStringForOption: (p) => '${p['name']}',
+                  optionsViewOpenDirection: compact ? OptionsViewOpenDirection.up : OptionsViewOpenDirection.down,
+                  onSelected: (_) => gramsF.requestFocus(),
+                  fieldViewBuilder: (c, ctl, fn, _) => TextField(
+                    controller: ctl, focusNode: fn,
+                    decoration: deco('Продукт', icon: Icons.search,
+                        suffixIcon: Platform.isAndroid
+                            ? IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: const Icon(Icons.qr_code_scanner, color: mute))
+                            : null),
+                    textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
+                  ),
+                  optionsViewBuilder: (c, onSel, opts) => Align(
+                    alignment: compact ? Alignment.bottomLeft : Alignment.topLeft,
+                    child: Material(
+                      color: const Color(0xF22A3450),
+                      borderRadius: BorderRadius.circular(18),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: compact ? 180 : 260, maxWidth: 380),
+                        child: ListView(padding: const EdgeInsets.all(6), shrinkWrap: true, children: [
+                          for (final p in opts)
+                            ListTile(
+                              dense: true,
+                              title: Text('${p['name']}'),
+                              trailing: Text('${fk(dn(p['kcal']))} ккал/100 г', style: const TextStyle(color: mute, fontSize: 12)),
+                              onTap: () => onSel(p),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: gramsC, focusNode: gramsF,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г'),
+                  onSubmitted: (_) => add(),
+                ),
+                const SizedBox(height: 14),
+                BigButton(label: searching ? 'Ищу…' : 'Добавить', icon: Icons.add, busy: searching, onTap: add),
+              ]),
+            );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = totals();
     final email = sb.auth.currentUser?.email ?? '';
+    if (Platform.isWindows && widgetMode.value && !roomyOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => fitWidget());
+      return Align(
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: SizedBox(width: 340, child: KeyedSubtree(key: cardKey, child: card(t, compact: true))),
+        ),
+      );
+    }
+    if (Platform.isWindows && widgetMode.value) {
+      return Align(alignment: Alignment.topLeft, child: Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 340, child: card(t, compact: true))));
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
@@ -829,6 +1072,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   const PopupMenuItem(value: 'hist', child: Text('История')),
                   const PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
                   if (entries.isNotEmpty) const PopupMenuItem(value: 'clear', child: Text('Очистить день')),
+                  if (Platform.isWindows) const PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
                   if (Platform.isWindows) const PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
                   if (Platform.isWindows) const PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
                   PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
@@ -836,58 +1080,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ]),
             const SizedBox(height: 6),
-            glass(
-              r: 34, p: const EdgeInsets.all(16),
-              child: Column(children: [
-                Row(children: [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')]),
-                const SizedBox(height: 12),
-                Row(children: [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')]),
-                const SizedBox(height: 14),
-                RawAutocomplete<Map<String, dynamic>>(
-                  textEditingController: nameC,
-                  focusNode: nameF,
-                  optionsBuilder: (v) {
-                    final q = v.text.trim().toLowerCase();
-                    if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
-                    return products.where((p) => '${p['name']}'.toLowerCase().contains(q)).take(6);
-                  },
-                  displayStringForOption: (p) => '${p['name']}',
-                  onSelected: (_) => gramsF.requestFocus(),
-                  fieldViewBuilder: (c, ctl, fn, _) => TextField(
-                    controller: ctl, focusNode: fn, decoration: deco('Продукт', icon: Icons.search),
-                    textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
-                  ),
-                  optionsViewBuilder: (c, onSel, opts) => Align(
-                    alignment: Alignment.topLeft,
-                    child: Material(
-                      color: const Color(0xF22A3450),
-                      borderRadius: BorderRadius.circular(18),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 260, maxWidth: 380),
-                        child: ListView(padding: const EdgeInsets.all(6), shrinkWrap: true, children: [
-                          for (final p in opts)
-                            ListTile(
-                              dense: true,
-                              title: Text('${p['name']}'),
-                              trailing: Text('${fk(dn(p['kcal']))} ккал/100 г', style: const TextStyle(color: mute, fontSize: 12)),
-                              onTap: () => onSel(p),
-                            ),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: gramsC, focusNode: gramsF,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г'),
-                  onSubmitted: (_) => add(),
-                ),
-                const SizedBox(height: 14),
-                BigButton(label: searching ? 'Ищу…' : 'Добавить', icon: Icons.add, busy: searching, onTap: add),
-              ]),
-            ),
+            card(t),
             if (err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(err!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFB0B6)))),
             if (entries.isNotEmpty) ...[
               const SizedBox(height: 14),
