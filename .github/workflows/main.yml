@@ -69,6 +69,7 @@ jobs:
         run: |
           flutter create --org ru.kbzhu --project-name kbzhu --platforms windows .
           rm -rf test
+          cp assets/tray.ico windows/runner/resources/app_icon.ico
       - name: Сборка для Windows
         shell: bash
         env:
@@ -80,18 +81,19 @@ jobs:
           if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
           if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
           flutter build windows --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
-      - name: Архив
+      - name: Архив и установщик
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path KBZHU | Out-Null
+          Rename-Item build/windows/x64/runner/Release/kbzhu.exe KBZHU.exe
+          New-Item -ItemType Directory -Force -Path KBZHU, out | Out-Null
           Copy-Item -Recurse build/windows/x64/runner/Release/* KBZHU/
-          Rename-Item KBZHU/kbzhu.exe KBZHU.exe
-          Compress-Archive -Path KBZHU -DestinationPath "KBZHU-${{ inputs.version }}-windows.zip"
+          Compress-Archive -Path KBZHU -DestinationPath "out/KBZHU-${{ inputs.version }}-windows.zip"
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=${{ inputs.version }}" installer/kbzhu.iss
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: KBZHU-*.zip
-
+          path: out/*
 
   web:
     runs-on: ubuntu-latest
@@ -106,7 +108,7 @@ jobs:
         run: |
           flutter create --org ru.kbzhu --project-name kbzhu --platforms web .
           rm -rf test
-          sed -i 's|<title>[^<]*</title>|<title>КБЖУ</title>|; s|content="kbzhu"|content="КБЖУ"|g' web/index.html
+          sed -i 's|<title>[^<]*</title>|<title>КБЖУfidle</title>|; s|content="kbzhu"|content="КБЖУfidle"|g' web/index.html
       - name: Сборка сайта
         env:
           SB_URL_RAW: ${{ secrets.SUPABASE_URL }}
@@ -116,11 +118,14 @@ jobs:
           SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
           if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
           if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
-          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
-          cp build/web/index.html build/web/404.html
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/app/" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
+          mkdir -p public
+          cp -r site/. public/
+          cp -r build/web public/app
+          sed -i "s|{{REPO}}|${{ github.repository }}|g" public/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build/web
+          path: public
 
   site:
     needs: web
@@ -143,14 +148,16 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - run: cp out/KBZHU-*-android.apk out/KBZHUfidle.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ inputs.version }}
-          name: КБЖУ ${{ inputs.version }}
+          name: КБЖУfidle ${{ inputs.version }}
           target_commitish: ${{ github.sha }}
           make_latest: true
           files: out/*
           body: |
-            **Windows:** скачайте `KBZHU-${{ inputs.version }}-windows.zip`, распакуйте и запустите `KBZHU.exe` из папки.
-            **Сайт (iPhone и любой браузер):** https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-            **Android:** скачайте `KBZHU-${{ inputs.version }}-android.apk` на телефоне и установите. Обновление ставится поверх старой версии, записи сохраняются.
+            **Windows:** скачайте `KBZHUfidle-Setup.exe` и запустите установщик.
+            **Android:** скачайте `KBZHUfidle.apk` на телефоне и установите. Обновление ставится поверх старой версии, записи сохраняются.
+            **iPhone и браузер:** https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/app/
+            Сайт приложения: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
