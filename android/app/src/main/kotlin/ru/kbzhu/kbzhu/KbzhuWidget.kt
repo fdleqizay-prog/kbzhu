@@ -92,6 +92,7 @@ class KbzhuWidget : AppWidgetProvider() {
             val bgAlpha = (prefs.getString("bg_alpha", null)?.toIntOrNull() ?: 230).coerceIn(0, 255)
             views.setInt(R.id.bg, "setColorFilter", bgColor or 0xFF000000.toInt())
             views.setInt(R.id.bg, "setImageAlpha", bgAlpha)
+            views.setInt(R.id.sheen, "setImageAlpha", (bgAlpha * 0.8 + 50).toInt().coerceIn(0, 255))
             views.setTextViewText(R.id.title, if (signedIn) "Сегодня" else "Войдите в приложение")
             views.setTextViewText(R.id.v_k, v("k") + " ккал")
             views.setTextViewText(R.id.v_p, v("p") + " г")

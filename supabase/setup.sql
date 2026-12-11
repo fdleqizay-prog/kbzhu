@@ -70,3 +70,16 @@ grant execute on function public.widget_totals(uuid, date) to anon, authenticate
 -- Обновление 1.0.7: вес одной штуки и количество штук.
 alter table public.products add column if not exists unit_g numeric;
 alter table public.entries add column if not exists pieces numeric;
+
+-- Обновление 1.0.9: шаги за день (считает телефон, видно везде).
+create table if not exists public.steps (
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  day date not null,
+  steps integer not null default 0,
+  primary key (user_id, day)
+);
+alter table public.steps enable row level security;
+drop policy if exists own_steps on public.steps;
+create policy own_steps on public.steps for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, update, delete on public.steps to authenticated;

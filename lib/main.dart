@@ -13,18 +13,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart';
 
+import 'fall.dart';
 import 'foods.dart';
 import 'look.dart';
 import 'scan.dart';
+import 'steps.dart';
 
 // Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
 const supaUrl = String.fromEnvironment('SUPABASE_URL');
 const supaKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 SupabaseClient get sb => Supabase.instance.client;
 
-const cP = Color(0xFF7CC4FF), cF = Color(0xFFFFA25C), cC = Color(0xFF6FDC7A), cK = Color(0xFFA98BFF);
-const ink = Color(0xFFF3F5FA), mute = Color(0x99E8EEFA);
-const glassFill = Color(0x14FFFFFF), glassFill2 = Color(0x1FFFFFFF), glassEdge = Color(0x2BFFFFFF);
+// Цвета берутся из выбранного стиля оформления (skins.dart).
+Color get cP => skin.dots[0];
+Color get cF => skin.dots[1];
+Color get cC => skin.dots[2];
+Color get cK => skin.dots[3];
+Color get ink => skin.ink;
+Color get mute => skin.mute;
 const widgetName = 'ru.kbzhu.kbzhu.KbzhuWidget';
 
 // ---------- helpers ----------
@@ -46,13 +52,13 @@ const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'и
 String nice(DateTime d) {
   final t = today();
   if (dkey(d) == dkey(t)) return 'Сегодня';
-  if (dkey(d) == dkey(t.subtract(const Duration(days: 1)))) return 'Вчера';
+  if (dkey(d) == dkey(t.subtract(Duration(days: 1)))) return 'Вчера';
   return '${d.day} ${_months[d.month - 1]}${d.year != t.year ? ' ${d.year}' : ''}';
 }
 
 class Per100 {
   final double p, f, c, k;
-  const Per100(this.p, this.f, this.c, this.k);
+  Per100(this.p, this.f, this.c, this.k);
   bool get ok => [p, f, c, k].every((v) => v.isFinite && v >= 0) && p + f + c <= 100.5 && k <= 950;
   static Per100 of(Map m) => Per100(dn(m['p']), dn(m['f']), dn(m['c']), dn(m['kcal']));
 }
@@ -83,7 +89,7 @@ List<Found> _parseOff(List items) {
   final out = <Found>[];
   for (final x in items) {
     if (x is! Map) continue;
-    final n = (x['nutriments'] as Map?) ?? const {};
+    final n = (x['nutriments'] as Map?) ?? {};
     double? g(String key) => n[key] == null ? null : double.tryParse('${n[key]}');
     var k = g('energy-kcal_100g');
     final e = g('energy_100g');
@@ -115,11 +121,11 @@ Future<List<Found>?> searchOff(String q) async {
     final r = await http.get(
       Uri.https('search.openfoodfacts.org', '/search', {'q': q, 'page_size': '30', 'langs': 'ru', 'fields': _offFields}),
       headers: kIsWeb ? null : _offHeaders,
-    ).timeout(const Duration(seconds: 10));
+    ).timeout(Duration(seconds: 10));
     if (r.statusCode == 200) {
       answered = true;
       final j = jsonDecode(utf8.decode(r.bodyBytes));
-      final res = _parseOff((j is Map ? j['hits'] : null) as List? ?? const []);
+      final res = _parseOff((j is Map ? j['hits'] : null) as List? ?? []);
       if (res.isNotEmpty) return res;
     }
   } catch (_) {}
@@ -130,10 +136,10 @@ Future<List<Found>?> searchOff(String q) async {
         'page_size': '30', 'lc': 'ru', 'fields': _offFields,
       }),
       headers: kIsWeb ? null : _offHeaders,
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(Duration(seconds: 15));
     if (r.statusCode == 200) {
       final j = jsonDecode(utf8.decode(r.bodyBytes));
-      return _parseOff((j is Map ? j['products'] : null) as List? ?? const []);
+      return _parseOff((j is Map ? j['products'] : null) as List? ?? []);
     }
   } catch (_) {}
   return answered ? <Found>[] : null;
@@ -144,7 +150,7 @@ Future<Found?> offByBarcode(String code) async {
   final r = await http.get(
     Uri.https('world.openfoodfacts.org', '/api/v2/product/$code.json', {'fields': _offFields}),
     headers: kIsWeb ? null : _offHeaders,
-  ).timeout(const Duration(seconds: 15));
+  ).timeout(Duration(seconds: 15));
   if (r.statusCode == 404) return null;
   if (r.statusCode != 200) throw Exception('http ${r.statusCode}');
   final j = jsonDecode(utf8.decode(r.bodyBytes));
@@ -157,7 +163,7 @@ Future<Found?> offByBarcode(String code) async {
 class PickSheet extends StatefulWidget {
   final List<Found> local;
   final Future<List<Found>?> remote;
-  const PickSheet({super.key, required this.local, required this.remote});
+  PickSheet({super.key, required this.local, required this.remote});
   @override
   State<PickSheet> createState() => _PickSheetState();
 }
@@ -177,32 +183,32 @@ class _PickSheetState extends State<PickSheet> {
   Widget tile(Found x) => ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: Text(x.name),
-        subtitle: Text('Б ${f1(x.v.p)} · Ж ${f1(x.v.f)} · У ${f1(x.v.c)} · ${fk(x.v.k)} ккал', style: const TextStyle(color: mute)),
+        subtitle: Text('Б ${f1(x.v.p)} · Ж ${f1(x.v.f)} · У ${f1(x.v.c)} · ${fk(x.v.k)} ккал', style: TextStyle(color: mute)),
         onTap: () => Navigator.pop(context, x),
       );
 
   Widget label(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(t, style: const TextStyle(color: mute, fontSize: 13, fontWeight: FontWeight.w600)),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(t, style: TextStyle(color: mute, fontSize: 13, fontWeight: FontWeight.w600)),
       );
 
   @override
   Widget build(BuildContext context) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * .85),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 12, 8, 12), children: [
-            const Padding(
+          child: ListView(shrinkWrap: true, padding: EdgeInsets.fromLTRB(8, 12, 8, 12), children: [
+            Padding(
               padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Text('Выберите продукт', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(16, 2, 16, 0),
               child: Text('Значения на 100 г', style: TextStyle(color: mute)),
             ),
             if (widget.local.isNotEmpty) ...[label('Справочник'), ...widget.local.map(tile)],
             label('Open Food Facts'),
             if (!done)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 6, 16, 6),
                 child: Row(children: [
                   SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -211,13 +217,13 @@ class _PickSheetState extends State<PickSheet> {
                 ]),
               )
             else if (rem == null)
-              const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Сервер сейчас не отвечает. Выберите из справочника или введите вручную.', style: TextStyle(color: mute)))
+              Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Сервер сейчас не отвечает. Выберите из справочника или введите вручную.', style: TextStyle(color: mute)))
             else if (rem!.isEmpty)
-              const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Ничего не нашлось.', style: TextStyle(color: mute)))
+              Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Ничего не нашлось.', style: TextStyle(color: mute)))
             else
               ...rem!.map(tile),
-            const Divider(height: 20),
-            ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Ввести вручную'), onTap: () => Navigator.pop(context, 'manual')),
+            Divider(height: 20),
+            ListTile(leading: Icon(Icons.edit_outlined), title: Text('Ввести вручную'), onTap: () => Navigator.pop(context, 'manual')),
           ]),
         ),
       );
@@ -249,7 +255,7 @@ Future<Size> savedWidgetSize() async {
     final w = s.getDouble('ww'), h = s.getDouble('wh');
     if (w != null && h != null && w >= 150 && h >= 150) return Size(w, h);
   } catch (_) {}
-  return const Size(340, 440);
+  return Size(340, 440);
 }
 
 // Режим виджета: только карточка, без значка на панели задач, значок в трее.
@@ -260,7 +266,7 @@ Future<void> setWidgetMode(bool on) async {
   try { (await SharedPreferences.getInstance()).setBool('widget_mode', on); } catch (_) {}
   try {
     await windowManager.setSkipTaskbar(on);
-    await windowManager.setSize(on ? await savedWidgetSize() : const Size(400, 760));
+    await windowManager.setSize(on ? await savedWidgetSize() : Size(400, 760));
   } catch (_) {}
   await updateTray();
 }
@@ -322,8 +328,8 @@ Future<void> setupWindow() async {
   final prefs = await SharedPreferences.getInstance();
   widgetMode.value = prefs.getBool('widget_mode') ?? false;
   final opts = WindowOptions(
-    size: widgetMode.value ? await savedWidgetSize() : const Size(400, 760), minimumSize: const Size(150, 150), title: 'КБЖУ',
-    titleBarStyle: TitleBarStyle.hidden, backgroundColor: const Color(0xFF1B2232), skipTaskbar: widgetMode.value,
+    size: widgetMode.value ? await savedWidgetSize() : Size(400, 760), minimumSize: Size(150, 150), title: 'КБЖУ',
+    titleBarStyle: TitleBarStyle.hidden, backgroundColor: Color(0xFF1B2232), skipTaskbar: widgetMode.value,
   );
   await windowManager.waitUntilReadyToShow(opts, () async {
     final x = prefs.getDouble('wx'), y = prefs.getDouble('wy');
@@ -356,92 +362,107 @@ Future<void> main() async {
   await loadLook();
   if (isWin) await setupWindow();
   if (supaUrl.isNotEmpty) await Supabase.initialize(url: supaUrl, anonKey: supaKey);
-  runApp(const App());
+  runApp(App());
 }
 
 class App extends StatelessWidget {
-  const App({super.key});
+  App({super.key});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<Look>(
       valueListenable: look,
       builder: (context, l, _) => MaterialApp(
         title: 'КБЖУ',
-        builder: (c, child) => scaled(c, child ?? const SizedBox()),
+        builder: (c, child) => scaled(c, child ?? SizedBox()),
         debugShowCheckedModeBanner: false,
-        locale: const Locale('ru'),
-        supportedLocales: const [Locale('ru')],
+        locale: Locale('ru'),
+        supportedLocales: [Locale('ru')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: ThemeData(
           useMaterial3: true,
-          brightness: Brightness.dark,
-          colorScheme: ColorScheme.fromSeed(seedColor: l.t.accent, brightness: Brightness.dark),
+          brightness: l.skin.dark ? Brightness.dark : Brightness.light,
+          colorScheme: ColorScheme.fromSeed(
+              seedColor: l.skin.glass ? l.t.accent : l.skin.accent,
+              brightness: l.skin.dark ? Brightness.dark : Brightness.light),
           scaffoldBackgroundColor: Colors.transparent,
-          fontFamily: isWin ? 'Segoe UI' : null,
+          fontFamily: l.skin.font == 'monospace' ? (isWin ? 'Consolas' : 'monospace') : (isWin ? 'Segoe UI' : null),
+          textTheme: ThemeData(brightness: l.skin.dark ? Brightness.dark : Brightness.light).textTheme.apply(bodyColor: l.skin.ink, displayColor: l.skin.ink),
         ),
-        home: const Shell(),
+        home: Shell(),
       ));
 }
 
-Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), Color fill = glassFill, bool edge = true}) =>
-    Container(
+Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), bool tile = false, bool edge = true, Color? tint}) {
+  final k = skin;
+  final rr = tile ? k.tileR : (r == 0 ? 0.0 : r * k.cardR / 34);
+  final e = tile ? k.tileEdge : k.cardEdge;
+  return Container(
       padding: p,
-      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(r), border: edge ? Border.all(color: glassEdge) : null),
+      decoration: BoxDecoration(
+        color: tint ?? (tile ? k.tileFill : k.cardFill),
+        borderRadius: BorderRadius.circular(rr),
+        border: edge && e != null ? Border.all(color: e, width: tile ? 1 : k.cardEdgeW) : null,
+        boxShadow: !edge ? null : (tile ? k.tileShadow : k.cardShadow),
+      ),
       child: child,
     );
+}
 
 InputDecoration deco(String hint, {IconData? icon, String? suffix, Widget? suffixIcon}) {
-  final b = OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: const BorderSide(color: glassEdge));
+  final b = OutlineInputBorder(borderRadius: BorderRadius.circular(skin.inputR), borderSide: BorderSide(color: skin.inputEdge));
   return InputDecoration(
-    hintText: hint, hintStyle: const TextStyle(color: mute),
-    prefixIcon: icon == null ? null : Padding(padding: const EdgeInsets.only(left: 14, right: 6), child: Icon(icon, color: mute)),
-    suffixText: suffix, suffixIcon: suffixIcon, filled: true, fillColor: glassFill2,
+    hintText: hint, hintStyle: TextStyle(color: mute),
+    prefixIcon: icon == null ? null : Padding(padding: EdgeInsets.only(left: 14, right: 6), child: Icon(icon, color: mute)),
+    suffixText: suffix, suffixIcon: suffixIcon, filled: true, fillColor: skin.inputFill,
     border: b, enabledBorder: b,
-    focusedBorder: b.copyWith(borderSide: const BorderSide(color: Color(0x997CC4FF))),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+    focusedBorder: b.copyWith(borderSide: BorderSide(color: skin.accent.withAlpha(0xB0), width: 1.5)),
+    contentPadding: EdgeInsets.symmetric(horizontal: 18, vertical: 18),
   );
 }
 
 class Shell extends StatelessWidget {
-  const Shell({super.key});
+  Shell({super.key});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<Look>(
       valueListenable: look,
       builder: (context, l, _) => Scaffold(
         body: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: l.t.bg),
+            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: l.skin.glass ? l.t.bg : l.skin.bg),
           ),
-          child: SafeArea(
+          child: Stack(fit: StackFit.expand, children: [
+            if (l.fall != 0) Positioned.fill(child: FallLayer(key: ValueKey(l.fall), kind: l.fall)),
+            SafeArea(
             child: Column(children: [
               if (isWin)
-                ValueListenableBuilder<bool>(valueListenable: widgetMode, builder: (c, w, _) => w ? const SizedBox.shrink() : const WinBar()),
+                ValueListenableBuilder<bool>(valueListenable: widgetMode, builder: (c, w, _) => w ? SizedBox.shrink() : WinBar()),
               Expanded(
                 child: supaUrl.isEmpty
-                    ? const Center(child: Padding(padding: EdgeInsets.all(24),
+                    ? Center(child: Padding(padding: EdgeInsets.all(24),
                         child: Text('Приложение собрано без настроек Supabase. Добавьте секреты в GitHub и соберите заново.', textAlign: TextAlign.center)))
                     : StreamBuilder<AuthState>(
                         stream: sb.auth.onAuthStateChange,
-                        builder: (c, s) => sb.auth.currentSession == null ? const AuthScreen() : const Home(),
+                        builder: (c, s) => sb.auth.currentSession == null ? AuthScreen() : Home(),
                       ),
               ),
             ]),
           ),
+          ]),
         ),
       ));
 }
 
 class WinBar extends StatelessWidget {
-  const WinBar({super.key});
+  WinBar({super.key});
   @override
   Widget build(BuildContext context) => DragToMoveArea(
         child: SizedBox(
           height: 34,
           child: Row(children: [
-            const SizedBox(width: 14),
-            const Text('КБЖУ', style: TextStyle(color: mute, fontSize: 13)),
-            const Spacer(),
-            IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: const Icon(Icons.remove, color: mute)),
-            IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: const Icon(Icons.close, color: mute)),
+            SizedBox(width: 14),
+            Text('КБЖУ', style: TextStyle(color: mute, fontSize: 13)),
+            Spacer(),
+            IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: Icon(Icons.remove, color: mute)),
+            IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: Icon(Icons.close, color: mute)),
           ]),
         ),
       );
@@ -449,7 +470,7 @@ class WinBar extends StatelessWidget {
 
 // ---------- вход ----------
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  AuthScreen({super.key});
   @override
   State<AuthScreen> createState() => _AuthState();
 }
@@ -498,27 +519,27 @@ class _AuthState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) => Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(16),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
+            constraints: BoxConstraints(maxWidth: 400),
             child: glass(
-              r: 34, p: const EdgeInsets.all(20),
+              r: 34, p: EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Text('КБЖУ', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
+                Text('КБЖУ', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
+                SizedBox(height: 4),
                 Text(signUp ? 'Создайте аккаунт — подойдёт любая почта.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
-                    style: const TextStyle(color: mute)),
-                const SizedBox(height: 18),
-                TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email],
+                    style: TextStyle(color: mute)),
+                SizedBox(height: 18),
+                TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: [AutofillHints.email],
                     decoration: deco('Почта', icon: Icons.mail_outline), textInputAction: TextInputAction.next),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 TextField(controller: pass, obscureText: true, decoration: deco('Пароль', icon: Icons.lock_outline), onSubmitted: (_) => go()),
-                if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(err!, style: const TextStyle(color: Color(0xFFFFB0B6)))),
-                const SizedBox(height: 16),
+                if (err != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(err!, style: TextStyle(color: skin.err))),
+                SizedBox(height: 16),
                 BigButton(label: signUp ? 'Создать аккаунт' : 'Войти', busy: busy, onTap: go),
                 TextButton(
                   onPressed: () => setState(() { signUp = !signUp; err = null; }),
-                  child: Text(signUp ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться', style: const TextStyle(color: mute)),
+                  child: Text(signUp ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться', style: TextStyle(color: mute)),
                 ),
               ]),
             ),
@@ -532,7 +553,7 @@ class BigButton extends StatelessWidget {
   final bool busy;
   final VoidCallback onTap;
   final IconData? icon;
-  const BigButton({super.key, required this.label, required this.onTap, this.busy = false, this.icon});
+  BigButton({super.key, required this.label, required this.onTap, this.busy = false, this.icon});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<Look>(
       valueListenable: look,
@@ -541,19 +562,23 @@ class BigButton extends StatelessWidget {
         child: Ink(
           height: 60,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: glassEdge),
-            gradient: LinearGradient(colors: [const Color(0x29FFFFFF), l.t.accent.withAlpha(0x4D)]),
+            borderRadius: BorderRadius.circular(l.skin.btnR),
+            color: l.skin.btnFill,
+            border: l.skin.btnEdge == null ? null : Border.all(color: l.skin.btnEdge!),
+            boxShadow: l.skin.btnShadow,
+            gradient: l.skin.glass
+                ? LinearGradient(colors: [Color(0x29FFFFFF), l.t.accent.withAlpha(0x4D)])
+                : (l.skin.btnGrad == null ? null : LinearGradient(colors: l.skin.btnGrad!)),
           ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(l.skin.btnR),
             onTap: busy ? null : onTap,
             child: Center(
               child: busy
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                  ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
                   : Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (icon != null) ...[Icon(icon, size: 26), const SizedBox(width: 10)],
-                      Text(label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                      if (icon != null) ...[Icon(icon, size: 26, color: l.skin.btnText), SizedBox(width: 10)],
+                      Text(label, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: l.skin.btnText)),
                     ]),
             ),
           ),
@@ -563,7 +588,7 @@ class BigButton extends StatelessWidget {
 
 // ---------- главный экран ----------
 class Home extends StatefulWidget {
-  const Home({super.key});
+  Home({super.key});
   @override
   State<Home> createState() => _HomeState();
 }
@@ -577,6 +602,120 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String? err;
   final nameC = TextEditingController(), gramsC = TextEditingController();
   bool byPiece = false; // в поле граммовки вводятся штуки
+
+  // ----- шаги -----
+  final counter = StepCounter();
+  int? stepsDay, stepsLocal; // с сервера за выбранный день; с датчика за сегодня
+  double kg = 70;
+  String? stepsErr;
+  int _sentSteps = -1;
+  DateTime _sentAt = DateTime(2000);
+
+  int? get stepsShown {
+    if (isAndroid && dkey(day) == dkey(today()) && (stepsLocal != null || stepsDay != null)) {
+      return [stepsLocal ?? 0, stepsDay ?? 0].reduce(math.max);
+    }
+    return stepsDay;
+  }
+
+  void _onSteps(int n) {
+    stepsLocal = n;
+    if (mounted) setState(() {});
+    final now = DateTime.now();
+    if (n - _sentSteps >= 25 || now.difference(_sentAt).inMinutes >= 2) {
+      _sentSteps = n;
+      _sentAt = now;
+      final uid = sb.auth.currentUser?.id;
+      if (uid != null) {
+        sb.from('steps').upsert({'user_id': uid, 'day': dkey(today()), 'steps': n}, onConflict: 'user_id,day').then((_) {}, onError: (_) {});
+      }
+    }
+  }
+
+  Future<void> startSteps() async {
+    final e = await counter.start();
+    if (mounted) setState(() => stepsErr = e);
+  }
+
+  String grp(int n) {
+    final s = n.toString();
+    final b = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) b.write('\u202F');
+      b.write(s[i]);
+    }
+    return b.toString();
+  }
+
+  Widget stepsRow() {
+    final n = stepsShown;
+    if (!isAndroid && n == null) return SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: 12),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: stepsDialog,
+          child: glass(
+            r: 22, p: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(children: [
+              Icon(Icons.directions_walk, color: mute),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(n == null ? (stepsErr == null ? 'Шаги: идёт подсчёт…' : 'Шаги: нажмите, чтобы включить') : '${grp(n)} шагов',
+                    style: TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
+              ),
+              if (n != null) Text('≈ ${fk(stepKcal(n, kg))} ккал сожжено', style: TextStyle(color: mute, fontSize: 13)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> stepsDialog() async {
+    final ctl = TextEditingController(text: f1(kg));
+    await showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: skin.dialog,
+        title: Text('Шаги'),
+        content: SizedBox(
+          width: 360,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(isAndroid
+                ? 'Шаги считает датчик телефона, пока приложение установлено. Учитываются шаги с первого открытия приложения за день, поэтому заходите в него утром. С компьютера и сайта видно то, что насчитал телефон.'
+                : 'Шаги считает приложение на Android-телефоне, здесь показано то, что он насчитал.',
+                style: TextStyle(color: mute)),
+            if (stepsErr != null) Padding(padding: EdgeInsets.only(top: 10), child: Text(stepsErr!, style: TextStyle(color: skin.err))),
+            SizedBox(height: 14),
+            TextField(
+              controller: ctl,
+              keyboardType: TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: 'Ваш вес, кг', border: OutlineInputBorder(borderRadius: BorderRadius.circular(16))),
+            ),
+            Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Сожжённые калории примерные: около 0,5 ккал на каждый кг веса за 1000 шагов.', style: TextStyle(color: mute, fontSize: 12)),
+            ),
+          ]),
+        ),
+        actions: [
+          if (isAndroid && stepsErr != null) TextButton(onPressed: () { Navigator.pop(c); startSteps(); }, child: Text('Включить шагомер')),
+          FilledButton(
+            onPressed: () {
+              final v = parseNum(ctl.text);
+              if (v != null && v >= 20 && v <= 300) { kg = v; setBodyKg(v); }
+              Navigator.pop(c);
+              setState(() {});
+            },
+            child: Text('Готово'),
+          ),
+        ],
+      ),
+    );
+  }
   final nameF = FocusNode(), gramsF = FocusNode();
   Timer? timer;
 
@@ -587,9 +726,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     load();
     loadProducts();
     setupWidget();
-    timer = Timer.periodic(const Duration(seconds: 60), (_) => tick());
+    timer = Timer.periodic(Duration(seconds: 60), (_) => tick());
     widgetMode.addListener(_onMode);
     nameC.addListener(_onName);
+    bodyKg().then((v) { kg = v; if (mounted) setState(() {}); });
+    if (isAndroid) {
+      counter.onSteps = _onSteps;
+      StepCounter.savedToday().then((v) { stepsLocal = v; if (mounted) setState(() {}); });
+      startSteps();
+    }
   }
 
   void _onName() {
@@ -639,6 +784,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     timer?.cancel();
+    counter.stop();
     widgetMode.removeListener(_onMode);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -667,6 +813,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       err = null;
     } catch (_) {
       err = 'Нет связи — данные могли не обновиться.';
+    }
+    try {
+      final r = await sb.from('steps').select('steps').eq('day', dkey(day)).maybeSingle();
+      stepsDay = r == null ? null : (r['steps'] as num).toInt();
+    } catch (_) {
+      stepsDay = null;
     }
     loaded = true;
     if (mounted) setState(() {});
@@ -745,7 +897,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final remote = searchOff(name);
     final pick = await showModalBottomSheet<Object>(
       context: context,
-      backgroundColor: const Color(0xF2242D42),
+      backgroundColor: skin.dialog,
       isScrollControlled: true,
       builder: (c) => PickSheet(local: local, remote: remote),
     );
@@ -761,7 +913,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> scan() async {
-    final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScanPage()));
+    final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => ScanPage()));
     if (code == null || !mounted) return;
     snack('Ищу штрихкод $code…');
     Found? f;
@@ -859,8 +1011,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         title: Text('Очистить ${nice(day).toLowerCase()}?'),
         content: Text('Будут удалены все записи за этот день (${entries.length}). Отменить нельзя.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Отмена')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE05563)), onPressed: () => Navigator.pop(c, true), child: const Text('Очистить')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Отмена')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Color(0xFFE05563)), onPressed: () => Navigator.pop(c, true), child: Text('Очистить')),
         ],
       ),
     );
@@ -873,7 +1025,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     List rows = [];
     try {
       rows = await sb.from('entries').select('day,grams,p,f,c,kcal')
-          .gte('day', dkey(today().subtract(const Duration(days: 180)))) as List;
+          .gte('day', dkey(today().subtract(Duration(days: 180)))) as List;
     } catch (_) {
       return snack('Нет связи с сервером.');
     }
@@ -888,21 +1040,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final pick = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('История'),
+        title: Text('История'),
         content: SizedBox(
           width: 360,
           child: days.isEmpty
-              ? const Text('Пока нет записей.')
+              ? Text('Пока нет записей.')
               : ListView(shrinkWrap: true, children: [
                   for (final d in days)
                     ListTile(
                       title: Text(nice(DateTime.parse(d))),
-                      subtitle: Text('${fk(by[d]![3])} ккал · Б ${f1(by[d]![0])} Ж ${f1(by[d]![1])} У ${f1(by[d]![2])}', style: const TextStyle(color: mute)),
+                      subtitle: Text('${fk(by[d]![3])} ккал · Б ${f1(by[d]![0])} Ж ${f1(by[d]![1])} У ${f1(by[d]![2])}', style: TextStyle(color: mute)),
                       onTap: () => Navigator.pop(c, d),
                     ),
                 ]),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text('Закрыть'))],
       ),
     );
     if (pick != null) setDay(DateTime.parse(pick));
@@ -913,19 +1065,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
-          title: const Text('Мои продукты'),
+          title: Text('Мои продукты'),
           content: SizedBox(
             width: 360,
             child: products.isEmpty
-                ? const Text('Здесь появятся продукты, сохранённые с галочкой «Запомнить продукт».')
+                ? Text('Здесь появятся продукты, сохранённые с галочкой «Запомнить продукт».')
                 : ListView(shrinkWrap: true, children: [
                     for (final p in [...products])
                       ListTile(
                         title: Text('${p['name']}'),
                         subtitle: Text('Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал на 100 г'
-                            '${p['unit_g'] != null && dn(p['unit_g']) > 0 ? ' · 1 шт = ${f1(dn(p['unit_g']))} г' : ''}', style: const TextStyle(color: mute)),
+                            '${p['unit_g'] != null && dn(p['unit_g']) > 0 ? ' · 1 шт = ${f1(dn(p['unit_g']))} г' : ''}', style: TextStyle(color: mute)),
                         trailing: IconButton(
-                          icon: const Icon(Icons.close, color: mute),
+                          icon: Icon(Icons.close, color: mute),
                           onPressed: () async {
                             try { await sb.from('products').delete().eq('id', '${p['id']}'); } catch (_) {}
                             products.remove(p);
@@ -937,7 +1089,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       ),
                   ]),
           ),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Закрыть'))],
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text('Закрыть'))],
         ),
       ),
     );
@@ -957,7 +1109,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> menu(String v) async {
     switch (v) {
       case 'widget': await setWidgetMode(true); return;
-      case 'look': await showDialog(context: context, builder: (_) => const LookDialog()); return;
+      case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
       case 'prod': return productsDialog();
       case 'clear': return clearDay();
@@ -982,21 +1134,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   // ----- интерфейс -----
   Widget tile(String label, Color dot, String val, String unit) => Expanded(
         child: glass(
-          fill: glassFill2,
-          p: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          tile: true,
+          tint: skin.tileTints == null ? null : skin.tileTints![skin.dots.indexOf(dot).clamp(0, 3)],
+          p: EdgeInsets.fromLTRB(16, 12, 12, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
             Row(children: [
               Container(width: 11, height: 11, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-              const SizedBox(width: 9),
-              Flexible(child: Text(label, style: const TextStyle(color: mute, fontSize: 15), overflow: TextOverflow.ellipsis)),
+              SizedBox(width: 9),
+              Flexible(child: Text(label, style: TextStyle(color: mute, fontSize: 15), overflow: TextOverflow.ellipsis)),
             ]),
-            const SizedBox(height: 2),
+            SizedBox(height: 2),
             Padding(
-              padding: const EdgeInsets.only(left: 18),
+              padding: EdgeInsets.only(left: 18),
               child: FittedBox(
                 fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-                child: Text.rich(TextSpan(text: val, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w500), children: [
-                  TextSpan(text: ' $unit', style: const TextStyle(fontSize: 20)),
+                child: Text.rich(TextSpan(text: val, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w500, color: skin.colorValues ? dot : ink), children: [
+                  TextSpan(text: ' $unit', style: TextStyle(fontSize: 20)),
                 ])),
               ),
             ),
@@ -1007,28 +1160,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget maybeDrag(Widget w) => isWin && widgetMode.value ? DragToMoveArea(child: w) : w;
 
   Widget card(List<double> t, {bool compact = false}) {
-    final row1 = [tile('Белки', cP, f1(t[0]), 'г'), const SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')];
-    final row2 = [tile('Углеводы', cC, f1(t[2]), 'г'), const SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')];
+    final row1 = [tile('Белки', cP, f1(t[0]), 'г'), SizedBox(width: 12), tile('Жиры', cF, f1(t[1]), 'г')];
+    final row2 = [tile('Углеводы', cC, f1(t[2]), 'г'), SizedBox(width: 12), tile('Калории', cK, fk(t[3]), 'ккал')];
     final stats = compact
         ? Expanded(
             child: maybeDrag(Column(children: [
               Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: row1)),
-              const SizedBox(height: 12),
+              SizedBox(height: 12),
               Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: row2)),
             ])),
           )
-        : Column(children: [Row(children: row1), const SizedBox(height: 12), Row(children: row2)]);
+        : Column(children: [Row(children: row1), SizedBox(height: 12), Row(children: row2)]);
     return glass(
-              r: compact ? 0 : 34, edge: !compact, p: const EdgeInsets.all(16),
+              r: compact ? 0 : 34, edge: !compact, p: EdgeInsets.all(16),
               child: Column(children: [
                 stats,
-                const SizedBox(height: 14),
+                SizedBox(height: 14),
                 RawAutocomplete<Map<String, dynamic>>(
                   textEditingController: nameC,
                   focusNode: nameF,
                   optionsBuilder: (v) {
                     final q = v.text.trim().toLowerCase();
-                    if (q.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
+                    if (q.isEmpty) return Iterable<Map<String, dynamic>>.empty();
                     return products.where((p) => '${p['name']}'.toLowerCase().contains(q)).take(6);
                   },
                   displayStringForOption: (p) => '${p['name']}',
@@ -1038,23 +1191,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     controller: ctl, focusNode: fn,
                     decoration: deco('Продукт', icon: Icons.search,
                         suffixIcon: isAndroid || kIsWeb
-                            ? IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: const Icon(Icons.qr_code_scanner, color: mute))
+                            ? IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: Icon(Icons.qr_code_scanner, color: mute))
                             : null),
                     textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
                   ),
                   optionsViewBuilder: (c, onSel, opts) => Align(
                     alignment: compact ? Alignment.bottomLeft : Alignment.topLeft,
                     child: Material(
-                      color: const Color(0xF22A3450),
+                      color: skin.dialog,
                       borderRadius: BorderRadius.circular(18),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(maxHeight: compact ? 180 : 260, maxWidth: 380),
-                        child: ListView(padding: const EdgeInsets.all(6), shrinkWrap: true, children: [
+                        child: ListView(padding: EdgeInsets.all(6), shrinkWrap: true, children: [
                           for (final p in opts)
                             ListTile(
                               dense: true,
                               title: Text('${p['name']}'),
-                              trailing: Text('${fk(dn(p['kcal']))} ккал/100 г', style: const TextStyle(color: mute, fontSize: 12)),
+                              trailing: Text('${fk(dn(p['kcal']))} ккал/100 г', style: TextStyle(color: mute, fontSize: 12)),
                               onTap: () => onSel(p),
                             ),
                         ]),
@@ -1062,15 +1215,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
+                SizedBox(height: 14),
                 TextField(
                   controller: gramsC, focusNode: gramsF,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: TextInputType.numberWithOptions(decimal: true),
                   decoration: unitFor(nameC.text) == null
                       ? deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г')
                       : deco(byPiece ? 'Количество' : 'Граммовка', icon: Icons.scale_outlined,
                           suffixIcon: Padding(
-                            padding: const EdgeInsets.only(right: 6),
+                            padding: EdgeInsets.only(right: 6),
                             child: TextButton(
                               onPressed: () => setState(() => byPiece = !byPiece),
                               child: Text(byPiece ? 'шт ⇄ г' : 'г ⇄ шт'),
@@ -1078,7 +1231,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           )),
                   onSubmitted: (_) => add(),
                 ),
-                const SizedBox(height: 14),
+                SizedBox(height: 14),
                 BigButton(label: searching ? 'Ищу…' : 'Добавить', icon: Icons.add, busy: searching, onTap: add),
               ]),
             );
@@ -1106,7 +1259,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               iconSize: 16,
               visualDensity: VisualDensity.compact,
               onPressed: () => setWidgetMode(false),
-              icon: const Icon(Icons.open_in_full, color: mute),
+              icon: Icon(Icons.open_in_full, color: mute),
             ),
           ),
         ]);
@@ -1114,68 +1267,69 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: BoxConstraints(maxWidth: 440),
         child: RefreshIndicator(
           onRefresh: () async { await load(); await loadProducts(); },
-          child: ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
+          child: ListView(padding: EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
             Row(children: [
-              IconButton(onPressed: () => setDay(day.subtract(const Duration(days: 1))), icon: const Icon(Icons.chevron_left, color: mute), tooltip: 'Предыдущий день'),
+              IconButton(onPressed: () => setDay(day.subtract(Duration(days: 1))), icon: Icon(Icons.chevron_left, color: mute), tooltip: 'Предыдущий день'),
               Expanded(
                 child: TextButton(
                   onPressed: () async {
                     final d = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(2020), lastDate: DateTime(2100));
                     if (d != null) setDay(d);
                   },
-                  child: Text(nice(day), style: const TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w600)),
+                  child: Text(nice(day), style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
               ),
-              IconButton(onPressed: () => setDay(day.add(const Duration(days: 1))), icon: const Icon(Icons.chevron_right, color: mute), tooltip: 'Следующий день'),
+              IconButton(onPressed: () => setDay(day.add(Duration(days: 1))), icon: Icon(Icons.chevron_right, color: mute), tooltip: 'Следующий день'),
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_horiz, color: mute),
+                icon: Icon(Icons.more_horiz, color: mute),
                 onSelected: menu,
                 itemBuilder: (c) => [
-                  const PopupMenuItem(value: 'look', child: Text('Внешний вид')),
-                  const PopupMenuItem(value: 'hist', child: Text('История')),
-                  const PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
-                  if (entries.isNotEmpty) const PopupMenuItem(value: 'clear', child: Text('Очистить день')),
-                  if (isWin) const PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
-                  if (isWin) const PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
-                  if (isWin) const PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
+                  PopupMenuItem(value: 'look', child: Text('Внешний вид')),
+                  PopupMenuItem(value: 'hist', child: Text('История')),
+                  PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
+                  if (entries.isNotEmpty) PopupMenuItem(value: 'clear', child: Text('Очистить день')),
+                  if (isWin) PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
+                  if (isWin) PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
+                  if (isWin) PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
                   PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
                 ],
               ),
             ]),
-            const SizedBox(height: 6),
+            SizedBox(height: 6),
             card(t),
-            if (err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(err!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFB0B6)))),
+            stepsRow(),
+            if (err != null) Padding(padding: EdgeInsets.only(top: 10), child: Text(err!, textAlign: TextAlign.center, style: TextStyle(color: skin.err))),
             if (entries.isNotEmpty) ...[
-              const SizedBox(height: 14),
+              SizedBox(height: 14),
               glass(
-                r: 26, p: const EdgeInsets.all(6),
+                r: 26, p: EdgeInsets.all(6),
                 child: Column(children: [
                   for (final e in entries)
                     InkWell(
                       borderRadius: BorderRadius.circular(18),
                       onTap: () => edit(e),
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 8, 2, 8),
+                        padding: EdgeInsets.fromLTRB(14, 8, 2, 8),
                         child: Row(children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
-                              Text('${e.pieces != null ? '${f1(e.pieces!)} шт · ' : ''}${f1(e.grams)} г · Б ${f1(e.p)} · Ж ${f1(e.f)} · У ${f1(e.c)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: mute, fontSize: 13)),
+                              Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w500)),
+                              Text('${e.pieces != null ? '${f1(e.pieces!)} шт · ' : ''}${f1(e.grams)} г · Б ${f1(e.p)} · Ж ${f1(e.f)} · У ${f1(e.c)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: mute, fontSize: 13)),
                             ]),
                           ),
                           Text('${fk(e.k)} ккал'),
-                          IconButton(onPressed: () => remove(e), tooltip: 'Удалить', icon: const Icon(Icons.close, size: 20, color: mute)),
+                          IconButton(onPressed: () => remove(e), tooltip: 'Удалить', icon: Icon(Icons.close, size: 20, color: mute)),
                         ]),
                       ),
                     ),
                 ]),
               ),
             ] else if (loaded)
-              const Padding(padding: EdgeInsets.only(top: 16), child: Text('За этот день записей нет', textAlign: TextAlign.center, style: TextStyle(color: mute))),
-            const Padding(
+              Padding(padding: EdgeInsets.only(top: 16), child: Text('За этот день записей нет', textAlign: TextAlign.center, style: TextStyle(color: mute))),
+            Padding(
               padding: EdgeInsets.only(top: 14),
               child: Text('Данные о продуктах: Open Food Facts. Проверяйте по упаковке.', textAlign: TextAlign.center, style: TextStyle(color: mute, fontSize: 12)),
             ),
@@ -1202,7 +1356,7 @@ class EntryDialog extends StatefulWidget {
   final Per100? v;
   final String? source;
   final bool edit;
-  const EntryDialog({super.key, required this.title, required this.note, required this.name, this.grams, this.v, this.source, this.edit = false, this.pieces, this.unit});
+  EntryDialog({super.key, required this.title, required this.note, required this.name, this.grams, this.v, this.source, this.edit = false, this.pieces, this.unit});
   @override
   State<EntryDialog> createState() => _EntryDialogState();
 }
@@ -1245,17 +1399,17 @@ class _EntryDialogState extends State<EntryDialog> {
   Per100 get v => Per100(parseNum(p.text) ?? double.nan, parseNum(f.text) ?? double.nan, parseNum(c.text) ?? double.nan, parseNum(k.text) ?? double.nan);
 
   Widget field(TextEditingController ctl, String label, {Color? dot, bool number = true, bool autofocus = false}) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        padding: EdgeInsets.only(bottom: 10),
         child: TextField(
           controller: ctl, autofocus: autofocus,
-          keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+          keyboardType: number ? TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
           onChanged: (_) => setState(() => warn = null),
           decoration: InputDecoration(
             labelText: label,
             labelStyle: dot == null ? null : TextStyle(color: dot),
             floatingLabelStyle: dot == null ? null : TextStyle(color: dot),
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
@@ -1280,47 +1434,47 @@ class _EntryDialogState extends State<EntryDialog> {
         : 'Заполните граммовку и значения на 100 г (дробные — через запятую).';
     final noValues = widget.v == null;
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-      backgroundColor: const Color(0xF5242D42),
+      insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+      backgroundColor: skin.dialog,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       title: Text(widget.title),
       content: SizedBox(
         width: 380,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(widget.note, style: const TextStyle(color: mute))),
+            if (widget.note.isNotEmpty) Padding(padding: EdgeInsets.only(bottom: 12), child: Text(widget.note, style: TextStyle(color: mute))),
             field(n, 'Продукт', number: false),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(child: byPiece ? field(q, 'Количество, шт') : field(g, 'Граммовка, г')),
               if (hasUnit) ...[
-                const SizedBox(width: 8),
+                SizedBox(width: 8),
                 Padding(
-                  padding: const EdgeInsets.only(top: 2),
+                  padding: EdgeInsets.only(top: 2),
                   child: SegmentedButton<bool>(
                     showSelectedIcon: false,
-                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                    segments: const [ButtonSegment(value: false, label: Text('г')), ButtonSegment(value: true, label: Text('шт'))],
+                    style: ButtonStyle(visualDensity: VisualDensity.compact),
+                    segments: [ButtonSegment(value: false, label: Text('г')), ButtonSegment(value: true, label: Text('шт'))],
                     selected: {byPiece},
                     onSelectionChanged: (x) => switchMode(x.first),
                   ),
                 ),
               ],
             ]),
-            const Padding(padding: EdgeInsets.fromLTRB(4, 2, 4, 8), child: Text('На 100 г продукта:', style: TextStyle(color: mute, fontSize: 13))),
-            Row(children: [Expanded(child: field(p, 'Белки', dot: cP, autofocus: noValues)), const SizedBox(width: 8), Expanded(child: field(f, 'Жиры', dot: cF))]),
-            Row(children: [Expanded(child: field(c, 'Углеводы', dot: cC)), const SizedBox(width: 8), Expanded(child: field(k, 'Ккал', dot: cK))]),
+            Padding(padding: EdgeInsets.fromLTRB(4, 2, 4, 8), child: Text('На 100 г продукта:', style: TextStyle(color: mute, fontSize: 13))),
+            Row(children: [Expanded(child: field(p, 'Белки', dot: cP, autofocus: noValues)), SizedBox(width: 8), Expanded(child: field(f, 'Жиры', dot: cF))]),
+            Row(children: [Expanded(child: field(c, 'Углеводы', dot: cC)), SizedBox(width: 8), Expanded(child: field(k, 'Ккал', dot: cK))]),
             field(u, 'Вес 1 шт, г — необязательно'),
             Container(
-              width: double.infinity, padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: glassFill, borderRadius: BorderRadius.circular(14)),
-              child: Text(preview, style: const TextStyle(fontSize: 13)),
+              width: double.infinity, padding: EdgeInsets.all(12),
+              decoration: BoxDecoration(color: skin.tileFill, borderRadius: BorderRadius.circular(14)),
+              child: Text(preview, style: TextStyle(fontSize: 13)),
             ),
-            if (widget.source != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Источник: ${widget.source}', style: const TextStyle(color: mute, fontSize: 12))),
-            if (warn != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(warn!, style: const TextStyle(color: Color(0xFFFFB0B6)))),
+            if (widget.source != null) Padding(padding: EdgeInsets.only(top: 8), child: Text('Источник: ${widget.source}', style: TextStyle(color: mute, fontSize: 12))),
+            if (warn != null) Padding(padding: EdgeInsets.only(top: 8), child: Text(warn!, style: TextStyle(color: skin.err))),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
               value: save, onChanged: (x) => setState(() => save = x ?? false),
-              title: const Text('Запомнить продукт'),
+              title: Text('Запомнить продукт'),
             ),
           ]),
         ),
@@ -1328,10 +1482,10 @@ class _EntryDialogState extends State<EntryDialog> {
       actions: [
         if (widget.edit)
           TextButton(
-            onPressed: () => Navigator.pop(context, EntryOut('', 0, const Per100(0, 0, 0, 0), false, delete: true)),
-            child: const Text('Удалить', style: TextStyle(color: Color(0xFFFF7A85))),
+            onPressed: () => Navigator.pop(context, EntryOut('', 0, Per100(0, 0, 0, 0), false, delete: true)),
+            child: Text('Удалить', style: TextStyle(color: Color(0xFFFF7A85))),
           ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text('Отмена')),
         FilledButton(onPressed: submit, child: Text(widget.edit ? 'Сохранить' : 'Добавить')),
       ],
     );
