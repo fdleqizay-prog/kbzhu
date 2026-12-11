@@ -266,6 +266,22 @@ Future<Size> savedWidgetSize() async {
 // Режим виджета: только карточка, без значка на панели задач, значок в трее.
 final widgetMode = ValueNotifier<bool>(false);
 
+/// Слой окна: виджет лежит на рабочем столе (если закреплён),
+/// обычный режим ведёт себя как обычное окно или, по желанию, всегда сверху.
+Future<void> applyWindowLayer() async {
+  if (!isWin) return;
+  try {
+    final s = await SharedPreferences.getInstance();
+    if (widgetMode.value) {
+      await windowManager.setAlwaysOnTop(false);
+      await windowManager.setAlwaysOnBottom(s.getBool('pin') ?? true);
+    } else {
+      await windowManager.setAlwaysOnBottom(false);
+      await windowManager.setAlwaysOnTop(s.getBool('ontop') ?? false);
+    }
+  } catch (_) {}
+}
+
 Future<void> setWidgetMode(bool on) async {
   widgetMode.value = on;
   try { (await SharedPreferences.getInstance()).setBool('widget_mode', on); } catch (_) {}
@@ -273,6 +289,7 @@ Future<void> setWidgetMode(bool on) async {
     await windowManager.setSkipTaskbar(on);
     await windowManager.setSize(on ? await savedWidgetSize() : Size(400, 760));
   } catch (_) {}
+  await applyWindowLayer();
   await updateTray();
 }
 
@@ -298,6 +315,12 @@ class _Tray with tray.TrayListener {
       case 'mode':
         await setWidgetMode(!widgetMode.value);
         await _show();
+      case 'pin':
+        {
+          final s = await SharedPreferences.getInstance();
+          await s.setBool('pin', !(s.getBool('pin') ?? true));
+          await applyWindowLayer();
+        }
       case 'quit':
         try { await tray.trayManager.destroy(); } catch (_) {}
         await windowManager.destroy();
@@ -322,6 +345,7 @@ Future<void> updateTray() async {
       tray.MenuItem(key: 'hide', label: 'Скрыть'),
       tray.MenuItem.separator(),
       tray.MenuItem(key: 'mode', label: widgetMode.value ? 'Обычный режим' : 'Режим виджета'),
+      if (widgetMode.value) tray.MenuItem(key: 'pin', label: 'Закрепить на рабочем столе: вкл/выкл'),
       tray.MenuItem.separator(),
       tray.MenuItem(key: 'quit', label: 'Выход'),
     ]));
@@ -342,9 +366,7 @@ Future<void> setupWindow() async {
     await windowManager.show();
     try { await windowManager.setResizable(true); } catch (_) {}
     await applyWindowOpacity();
-    if (prefs.getBool('pin') ?? true) {
-      try { await windowManager.setAlwaysOnBottom(true); } catch (_) {}
-    }
+    await applyWindowLayer();
   });
   windowManager.addListener(_WinSaver());
   await initTray();
@@ -498,8 +520,7 @@ Future<void> toggleMaximize() async {
   try {
     if (await windowManager.isMaximized()) {
       await windowManager.unmaximize();
-      final s = await SharedPreferences.getInstance();
-      if (s.getBool('pin') ?? true) await windowManager.setAlwaysOnBottom(true);
+      await applyWindowLayer();
     } else {
       await windowManager.setAlwaysOnBottom(false);
       await windowManager.maximize();
@@ -1457,13 +1478,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'prod': return roomy(productsSheet);
       case 'clear': return clearDay();
       case 'out': return signOut();
-      case 'pin':
+      case 'ontop':
         {
           final s = await SharedPreferences.getInstance();
-          final on = !(s.getBool('pin') ?? true);
-          await s.setBool('pin', on);
-          try { await windowManager.setAlwaysOnBottom(on); } catch (_) {}
-          snack(on ? 'Окно закреплено на рабочем столе' : 'Окно откреплено');
+          final on = !(s.getBool('ontop') ?? false);
+          await s.setBool('ontop', on);
+          await applyWindowLayer();
+          snack(on ? 'Окно всегда поверх других' : 'Окно ведёт себя как обычно');
         }
       case 'auto':
         {
@@ -1663,7 +1684,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
                   if (entries.isNotEmpty) PopupMenuItem(value: 'clear', child: Text('Очистить день')),
                   if (isWin) PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
-                  if (isWin) PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
+                  if (isWin) PopupMenuItem(value: 'ontop', child: Text('Всегда поверх других окон: вкл/выкл')),
                   if (isWin) PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
                   if (updatesSupported) PopupMenuItem(value: 'upd', child: Text('Обновления')),
                   PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),

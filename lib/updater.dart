@@ -91,15 +91,27 @@ Future<void> installUpdate(UpdateInfo u, void Function(double) progress) async {
     final dir = File(exe).parent.path;
     final name = exe.split('\\').last;
     String q(String s) => s.replaceAll("'", "''");
+    final log = '${tmp.path}\\update.log';
     final script = '''
-\$ErrorActionPreference = 'Stop'
-Wait-Process -Id $pid -Timeout 30 -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 500
-Expand-Archive -LiteralPath '${q(zip.path)}' -DestinationPath '${q(tmp.path)}\\x' -Force
-\$src = Join-Path '${q(tmp.path)}\\x' 'KBZHU'
-if (-not (Test-Path \$src)) { \$src = '${q(tmp.path)}\\x' }
-Copy-Item -Path (Join-Path \$src '*') -Destination '${q(dir)}' -Recurse -Force
-Start-Process -FilePath (Join-Path '${q(dir)}' '${q(name)}')
+\$ErrorActionPreference = 'Continue'
+Start-Transcript -Path '${q(log)}' -Force | Out-Null
+# 1. ждём, пока старая версия полностью закроется
+Wait-Process -Id $pid -Timeout 60 -ErrorAction SilentlyContinue
+for (\$i = 0; \$i -lt 60; \$i++) {
+  try { \$f = [IO.File]::Open('${q(exe)}', 'Open', 'ReadWrite', 'None'); \$f.Close(); break } catch { Start-Sleep -Milliseconds 500 }
+}
+# 2. быстро распаковываем архив
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+\$x = '${q(tmp.path)}\\x'
+if (Test-Path \$x) { Remove-Item \$x -Recurse -Force }
+[IO.Compression.ZipFile]::ExtractToDirectory('${q(zip.path)}', \$x)
+\$src = Join-Path \$x 'KBZHU'
+if (-not (Test-Path \$src)) { \$src = \$x }
+# 3. заменяем файлы программы целиком, включая папку data
+robocopy \$src '${q(dir)}' /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+Stop-Transcript | Out-Null
+# 4. запускаем обновлённую версию
+Start-Process -FilePath '${q(exe)}'
 ''';
     final ps = File('${tmp.path}\\update.ps1');
     // UTF-8 с BOM, чтобы PowerShell верно прочитал русские буквы в путях.
