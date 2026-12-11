@@ -48,7 +48,7 @@ jobs:
           SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
           if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
           if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
-          flutter build apk --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
+          flutter build apk --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
       - run: mv build/app/outputs/flutter-apk/app-release.apk "KBZHU-${{ inputs.version }}-android.apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -79,7 +79,7 @@ jobs:
           SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
           if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
           if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
-          flutter build windows --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
+          flutter build windows --release --build-name="${{ inputs.version }}" --build-number="${{ github.run_number }}" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
       - name: Архив
         shell: pwsh
         run: |
@@ -116,7 +116,7 @@ jobs:
           SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
           if [ -z "$SB_URL" ]; then echo "::error::Секрет SUPABASE_URL должен содержать адрес вида https://xxxx.supabase.co"; exit 1; fi
           if [ -z "$SB_KEY" ]; then echo "::error::Секрет SUPABASE_ANON_KEY должен содержать ключ sb_publishable_... (не secret!)"; exit 1; fi
-          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY"
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=SUPABASE_URL="$SB_URL" --dart-define=SUPABASE_ANON_KEY="$SB_KEY" --dart-define=APP_VERSION="${{ inputs.version }}" --dart-define=GITHUB_REPO="${{ github.repository }}"
           cp build/web/index.html build/web/404.html
       - uses: actions/upload-pages-artifact@v3
         with:
