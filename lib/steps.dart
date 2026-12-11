@@ -23,7 +23,7 @@ class StepCounter {
     try {
       if (await _m.invokeMethod<bool>('available') != true) return 'В телефоне нет датчика шагов.';
       if (await _m.invokeMethod<bool>('permission') != true) {
-        return 'Нет разрешения «Физическая активность». Разрешите его приложению КБЖУ в настройках телефона.';
+        return 'Нет разрешения «Физическая активность». Разрешите его приложению КБЖУfidle в настройках телефона.';
       }
       _sub ??= _e.receiveBroadcastStream().listen((v) => _on((v as num).toInt()), onError: (_) {});
       return null;

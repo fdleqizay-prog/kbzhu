@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>КБЖУfidle</title>
+<meta name="claude:search" content="Сайт-презентация приложения КБЖУfidle — трекера белков, жиров, углеводов и калорий для Windows, Android и браузера. Кнопки скачивания установщика и APK, ссылка на веб-версию, список возможностей и инструкция по установке. Тёмный стеклянный стиль в духе Liquid Glass, похож на лендинг мобильного приложения.">
+<meta name="description" content="КБЖУfidle — трекер белков, жиров, углеводов и калорий. Виджет на рабочем столе и телефоне, синхронизация по почте.">
+<link rel="icon" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE calm, confident product page. IDEA the app's own frosted-glass widget floating over a night sky.
+   PICTURE a live replica of the widget card. COLOUR deep slate night, white glass, four macro dots.
+   TYPE Unbounded titles, Inter body. LAYOUT hero (words + widget), downloads, features, install steps. */
+:root{color-scheme:dark;--bg:#141a28;--bg2:#1f2a42;--ink:#f3f5fa;--mute:#b4bccd;--glass:rgba(255,255,255,.07);--glass2:rgba(255,255,255,.12);--edge:rgba(255,255,255,.16);--p:#7cc4ff;--f:#ffa25c;--c:#6fdc7a;--k:#a98bff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;background:radial-gradient(70% 50% at 80% 0%,#3b4b70 0%,transparent 70%),radial-gradient(60% 40% at 0% 60%,#2a3858 0%,transparent 70%),var(--bg);overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1160px;margin:0 auto;padding:0 max(5vw,18px)}
+.glass{background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 24px 60px -30px rgba(0,0,0,.6)}
+h1,h2,h3{font-family:Unbounded,Inter,sans-serif;font-weight:700;line-height:1.08;text-wrap:balance;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:0}
+main,header,footer{position:relative;z-index:1}
+</style>
+</head>
+<body>
+<canvas id="snow" aria-hidden="true"></canvas>
+
+<style>
+header{padding:18px 0}
+.nav{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font-family:Unbounded,sans-serif;font-weight:700;font-size:19px;text-decoration:none}
+.logo i{display:grid;grid-template-columns:repeat(2,9px);gap:3px}
+.logo i b{width:9px;height:9px;border-radius:50%}
+.nav nav{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.nav nav a{text-decoration:none;color:var(--mute);padding:10px 12px;border-radius:12px;font-size:15px}
+.nav nav a:hover{color:var(--ink);background:var(--glass)}
+</style>
+<header class="wrap nav">
+  <a class="logo" href="#top"><i><b style="background:var(--p)"></b><b style="background:var(--f)"></b><b style="background:var(--c)"></b><b style="background:var(--k)"></b></i>КБЖУfidle</a>
+  <nav><a href="#download">Скачать</a><a href="#features">Возможности</a><a href="#install">Установка</a></nav>
+</header>
+
+<style>
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:48px;align-items:center;padding:clamp(28px,6vw,80px) 0 clamp(40px,6vw,90px)}
+.hero h1{font-size:clamp(36px,5.4vw,62px)}
+.hero h1 span{display:block;font-size:.5em;font-weight:500;color:var(--mute);margin-top:14px;font-family:Inter,sans-serif;line-height:1.35}
+.lead{color:var(--mute);font-size:18px;max-width:34em;margin:22px 0 30px}
+.btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 22px;border-radius:18px;text-decoration:none;font-weight:600;border:1px solid var(--edge);background:var(--glass2);transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-2px);background:rgba(255,255,255,.18)}
+.btn.main{background:linear-gradient(100deg,rgba(255,255,255,.2),rgba(169,139,255,.45))}
+.btn svg{width:20px;height:20px;flex:none}
+.note{font-size:13px;color:var(--mute);margin-top:14px}
+.stage{position:relative;display:flex;justify-content:center}
+.card{width:min(100%,360px);border-radius:36px;padding:18px;animation:float 7s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-10px)}}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tile{border-radius:22px;padding:13px 14px;background:var(--glass2);border:1px solid var(--edge)}
+.tile small{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.tile small::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--d)}
+.tile strong{display:block;font-size:clamp(24px,3vw,30px);font-weight:500;margin-left:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile strong em{font-style:normal;font-size:.55em;margin-left:4px}
+.fld{margin-top:12px;height:54px;border-radius:20px;background:var(--glass2);border:1px solid var(--edge);display:flex;align-items:center;gap:12px;padding:0 18px;color:var(--mute)}
+.fld svg{width:22px;height:22px}
+.add{margin-top:12px;height:58px;border-radius:22px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px;background:linear-gradient(100deg,rgba(255,255,255,.16),rgba(169,139,255,.35));border:1px solid var(--edge)}
+.steps{margin-top:12px;border-radius:20px;padding:12px 16px;display:flex;justify-content:space-between;gap:10px;font-size:14px;background:var(--glass);border:1px solid var(--edge)}
+.steps span:last-child{color:var(--mute)}
+.chip{position:absolute;border-radius:16px;padding:10px 14px;font-size:13px;white-space:nowrap}
+.chip.a{left:-6px;top:14%}.chip.b{right:-4px;bottom:18%}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}.chip{display:none}}
+</style>
+<main id="top">
+<section class="wrap hero">
+  <div>
+    <h1>КБЖУfidle<span>Белки, жиры, углеводы и калории — в маленьком виджете на компьютере и телефоне</span></h1>
+    <p class="lead">Вводите продукт и граммовку — приложение само найдёт состав и посчитает день. Записи синхронизируются между всеми устройствами по вашей почте.</p>
+    <div class="btns" id="download">
+      <a class="btn main" href="https://github.com/{{REPO}}/releases/latest/download/KBZHUfidle-Setup.exe">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.4 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.4z"/></svg>Скачать для Windows</a>
+      <a class="btn" href="https://github.com/{{REPO}}/releases/latest/download/KBZHUfidle.apk">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="9" width="14" height="11" rx="2"/><path d="M8 9a4 4 0 0 1 8 0M8 4l1.5 2.5M16 4l-1.5 2.5"/></svg>Скачать для Android</a>
+      <a class="btn" href="app/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg>iPhone и браузер</a>
+    </div>
+    <p class="note">Бесплатно. Windows 10/11, Android 8 и новее, любой современный браузер.</p>
+  </div>
+  <div class="stage" aria-label="Так выглядит виджет КБЖУfidle">
+    <div class="card glass">
+      <div class="tiles">
+        <div class="tile" style="--d:var(--p)"><small>Белки</small><strong data-n="96">96<em>г</em></strong></div>
+        <div class="tile" style="--d:var(--f)"><small>Жиры</small><strong data-n="58">58<em>г</em></strong></div>
+        <div class="tile" style="--d:var(--c)"><small>Углеводы</small><strong data-n="214">214<em>г</em></strong></div>
+        <div class="tile" style="--d:var(--k)"><small>Калории</small><strong data-n="1762">1762<em>ккал</em></strong></div>
+      </div>
+      <div class="fld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>Гречка варёная</div>
+      <div class="fld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 9h13l1.5 11H4z"/><path d="M9.5 9a2.5 2.5 0 1 1 5 0"/></svg>200 г</div>
+      <div class="add">+ Добавить</div>
+      <div class="steps"><span>8 412 шагов</span><span>≈ 294 ккал сожжено</span></div>
+    </div>
+    <div class="chip a glass">Синхронизация по почте</div>
+    <div class="chip b glass">Сканер штрихкода</div>
+  </div>
+</section>
+<p class="wrap note" style="margin-top:-60px;margin-bottom:40px">Цифры на картинке — пример.</p>
+
+<style>
+.sec{padding:clamp(40px,6vw,84px) 0}
+.sec h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:12px}
+.sec .sub{color:var(--mute);max-width:40em;margin:0 0 34px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.feat{border-radius:26px;padding:22px}
+.feat .ic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--glass2);border:1px solid var(--edge);margin-bottom:14px}
+.feat .ic svg{width:22px;height:22px}
+.feat h3{font-size:17px;margin-bottom:6px;line-height:1.3}
+.feat p{margin:0;color:var(--mute);font-size:15px}
+</style>
+<section class="wrap sec" id="features">
+  <h2>Всё, что нужно для подсчёта КБЖУ</h2>
+  <p class="sub">Без лишних экранов: одна карточка, в которой видно итог дня и куда за пару секунд добавляется еда.</p>
+  <div class="grid">
+    <div class="feat glass"><div class="ic" style="color:var(--p)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Виджет на рабочем столе</h3><p>Режим виджета на Windows: только карточка, значок в трее, масштаб меняется вместе с окном.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--f)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><rect x="9" y="6" width="6" height="6" rx="1"/></svg></div><h3>Живой виджет на телефоне</h3><p>Итог дня прямо на главном экране Android — обновляется сам, с кнопкой «Добавить».</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--c)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/></svg></div><h3>Синхронизация</h3><p>Вход по почте и паролю. Записал обед на телефоне — он уже на компьютере.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--k)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></div><h3>Поиск продуктов</h3><p>Встроенный справочник обычных продуктов и база Open Food Facts с тысячами товаров.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--p)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7V5h3M17 5h3v2M20 17v2h-3M7 19H4v-2M8 9v6M11 9v6M14 9v6M17 9v6"/></svg></div><h3>Сканер штрихкода</h3><p>Наведите камеру на упаковку — состав подтянется сам.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--f)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></div><h3>Свои продукты и штуки</h3><p>Сохраняйте свои блюда, указывайте вес одной штуки и добавляйте «2 котлеты» вместо граммов.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--c)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 4a2 2 0 1 0 0 .1M10 22l2-7 3 3v4M9 11l3-3 3 2 3 1M8 15l1-4"/></svg></div><h3>Шаги и сожжённые калории</h3><p>Телефон считает шаги, приложение — примерно сожжённые калории по вашему весу.</p></div>
+    <div class="feat glass"><div class="ic" style="color:var(--k)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 3a9 9 0 0 1 0 18"/></svg></div><h3>7 стилей и эффекты</h3><p>Liquid Glass, Неон, Минимал, Неоморфизм, Пастель, Терминал. Снегопад, листопад или сакура на фоне.</p></div>
+  </div>
+</section>
+
+<style>
+.inst{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.how{border-radius:26px;padding:24px}
+.how h3{font-size:18px;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.how ol{margin:0;padding-left:20px;color:var(--mute)}
+.how li{margin:6px 0}
+.how li b{color:var(--ink);font-weight:600}
+.how a.btn{margin-top:16px;min-height:46px;font-size:15px}
+@media(max-width:860px){.inst{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="wrap sec" id="install">
+  <h2>Как установить</h2>
+  <p class="sub">Одна учётная запись на всех устройствах: зарегистрируйтесь один раз и входите той же почтой.</p>
+  <div class="inst">
+    <div class="how glass">
+      <h3>Windows</h3>
+      <ol>
+        <li>Скачайте <b>KBZHUfidle-Setup.exe</b>.</li>
+        <li>Если Windows покажет синее окно — <b>Подробнее → Выполнить в любом случае</b>.</li>
+        <li>Пройдите установку, отметьте ярлык и автозапуск.</li>
+        <li>В меню «…» включите <b>Режим виджета</b>.</li>
+      </ol>
+      <a class="btn" href="https://github.com/{{REPO}}/releases/latest/download/KBZHUfidle-Setup.exe">Скачать .exe</a>
+    </div>
+    <div class="how glass">
+      <h3>Android</h3>
+      <ol>
+        <li>Скачайте <b>KBZHUfidle.apk</b> на телефоне.</li>
+        <li>Откройте файл и разрешите установку из этого источника.</li>
+        <li>Войдите своей почтой.</li>
+        <li>Долгое нажатие на экран → <b>Виджеты → КБЖУfidle</b>.</li>
+      </ol>
+      <a class="btn" href="https://github.com/{{REPO}}/releases/latest/download/KBZHUfidle.apk">Скачать .apk</a>
+    </div>
+    <div class="how glass">
+      <h3>iPhone и браузер</h3>
+      <ol>
+        <li>Откройте веб-версию в <b>Safari</b>.</li>
+        <li>Нажмите <b>Поделиться → На экран «Домой»</b>.</li>
+        <li>Значок откроет приложение на весь экран.</li>
+        <li>Войдите той же почтой, что и на других устройствах.</li>
+      </ol>
+      <a class="btn" href="app/">Открыть веб-версию</a>
+    </div>
+  </div>
+  <p class="note">Приложение обновляется само: в меню «…» → «Обновления» можно включить или выключить автопроверку.</p>
+</section>
+</main>
+
+<style>
+footer{padding:30px 0 50px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;border-top:1px solid var(--edge);padding-top:24px}
+</style>
+<footer><div class="wrap">
+  <span>КБЖУfidle</span>
+  <span>Данные о продуктах — <a href="https://world.openfoodfacts.org">Open Food Facts</a> (ODbL). Значения справочные, сверяйтесь с упаковкой.</span>
+  <a href="https://github.com/{{REPO}}/releases">Все версии</a>
+</div></footer>
+
+<script>
+{
+  // Лёгкий снегопад на фоне, как эффект в самом приложении.
+  const cv = document.getElementById('snow'), cx = cv.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W = 0, H = 0, flakes = [];
+  const size = () => {
+    const d = devicePixelRatio || 1;
+    W = innerWidth; H = innerHeight;
+    cv.width = W * d; cv.height = H * d; cx.setTransform(d, 0, 0, d, 0, 0);
+    const n = Math.round(Math.min(70, W * H / 16000));
+    flakes = Array.from({length: n}, () => ({x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2.2, v: 18 + Math.random() * 30, s: Math.random() * 6, a: .35 + Math.random() * .5}));
+  };
+  size(); addEventListener('resize', size);
+  let last = performance.now();
+  const draw = t => {
+    const dt = Math.min(.05, (t - last) / 1000); last = t;
+    cx.clearRect(0, 0, W, H);
+    for (const f of flakes) {
+      if (!still) { f.y += f.v * dt; f.x += Math.sin(t / 1300 + f.s) * 12 * dt; }
+      if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; }
+      cx.globalAlpha = f.a; cx.beginPath(); cx.arc(f.x, f.y, f.r, 0, 6.283); cx.fillStyle = '#fff'; cx.fill();
+    }
+    if (!still) requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+}
+</script>
+</body>
+</html>

@@ -304,7 +304,7 @@ class _Tray with tray.TrayListener {
 Future<void> initTray() async {
   try {
     await tray.trayManager.setIcon('assets/tray.ico');
-    await tray.trayManager.setToolTip('КБЖУ');
+    await tray.trayManager.setToolTip('КБЖУfidle');
     tray.trayManager.addListener(_Tray());
     await updateTray();
   } catch (_) {}
@@ -329,7 +329,7 @@ Future<void> setupWindow() async {
   final prefs = await SharedPreferences.getInstance();
   widgetMode.value = prefs.getBool('widget_mode') ?? false;
   final opts = WindowOptions(
-    size: widgetMode.value ? await savedWidgetSize() : Size(400, 760), minimumSize: Size(150, 150), title: 'КБЖУ',
+    size: widgetMode.value ? await savedWidgetSize() : Size(400, 760), minimumSize: Size(150, 150), title: 'КБЖУfidle',
     titleBarStyle: TitleBarStyle.hidden, backgroundColor: Color(0xFF1B2232), skipTaskbar: widgetMode.value,
   );
   await windowManager.waitUntilReadyToShow(opts, () async {
@@ -372,7 +372,7 @@ class App extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<Look>(
       valueListenable: look,
       builder: (context, l, _) => MaterialApp(
-        title: 'КБЖУ',
+        title: 'КБЖУfidle',
         builder: (c, child) => scaled(c, child ?? SizedBox()),
         debugShowCheckedModeBanner: false,
         locale: Locale('ru'),
@@ -460,7 +460,7 @@ class WinBar extends StatelessWidget {
           height: 34,
           child: Row(children: [
             SizedBox(width: 14),
-            Text('КБЖУ', style: TextStyle(color: mute, fontSize: 13)),
+            Text('КБЖУfidle', style: TextStyle(color: mute, fontSize: 13)),
             Spacer(),
             IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: Icon(Icons.remove, color: mute)),
             IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: Icon(Icons.close, color: mute)),
@@ -526,7 +526,7 @@ class _AuthState extends State<AuthScreen> {
             child: glass(
               r: 34, p: EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('КБЖУ', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
+                Text('КБЖУfidle', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
                 SizedBox(height: 4),
                 Text(signUp ? 'Создайте аккаунт — подойдёт любая почта.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
                     style: TextStyle(color: mute)),
@@ -1084,36 +1084,212 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (pick != null) setDay(DateTime.parse(pick));
   }
 
-  Future<void> productsDialog() async {
+  // ----- «Мои продукты»: поиск, добавление в день, новые продукты -----
+  Future<void> productsSheet() async {
+    var q = '';
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: skin.dialog,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final list = [...products]..sort((a, b) => '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()));
+          final shown = q.isEmpty ? list : list.where((p) => '${p['name']}'.toLowerCase().contains(q.toLowerCase())).toList();
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+            child: SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .85),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(20, 14, 8, 4),
+                    child: Row(children: [
+                      Expanded(child: Text('Мои продукты', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await newProductDialog();
+                          set(() {});
+                        },
+                        icon: Icon(Icons.add),
+                        label: Text('Новый'),
+                      ),
+                    ]),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: TextField(
+                      autofocus: !isAndroid,
+                      decoration: deco('Поиск по моим продуктам', icon: Icons.search),
+                      onChanged: (v) => set(() => q = v.trim()),
+                    ),
+                  ),
+                  Flexible(
+                    child: shown.isEmpty
+                        ? Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Text(
+                                products.isEmpty
+                                    ? 'Здесь будут ваши продукты. Нажмите «Новый», чтобы добавить первый, или ставьте галочку «Запомнить продукт» при добавлении.'
+                                    : 'Ничего не нашлось.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: mute)),
+                          )
+                        : ListView(shrinkWrap: true, padding: EdgeInsets.fromLTRB(8, 0, 8, 12), children: [
+                            for (final p in shown)
+                              ListTile(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                title: Text('${p['name']}'),
+                                subtitle: Text(
+                                    'Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал / 100 г'
+                                    '${p['unit_g'] != null && dn(p['unit_g']) > 0 ? ' · 1 шт = ${f1(dn(p['unit_g']))} г' : ''}',
+                                    style: TextStyle(color: mute, fontSize: 12)),
+                                onTap: () async {
+                                  final added = await amountDialog(p);
+                                  if (added && c.mounted) Navigator.pop(c);
+                                },
+                                trailing: IconButton(
+                                  tooltip: 'Удалить продукт',
+                                  icon: Icon(Icons.close, color: mute),
+                                  onPressed: () async {
+                                    try { await sb.from('products').delete().eq('id', '${p['id']}'); } catch (_) {}
+                                    products.remove(p);
+                                    set(() {});
+                                    if (mounted) setState(() {});
+                                  },
+                                ),
+                              ),
+                          ]),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Сколько съели продукта из списка. true — запись добавлена.
+  Future<bool> amountDialog(Map<String, dynamic> p) async {
+    final unit = p['unit_g'] == null || dn(p['unit_g']) <= 0 ? null : dn(p['unit_g']);
+    final v = Per100.of(p);
+    final ctl = TextEditingController();
+    var piece = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final n = parseNum(ctl.text) ?? 0;
+          final g = piece && unit != null ? n * unit : n;
+          final m = g / 100;
+          return AlertDialog(
+            backgroundColor: skin.dialog,
+            title: Text('${p['name']}'),
+            content: SizedBox(
+              width: 340,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('На 100 г: Б ${f1(v.p)} · Ж ${f1(v.f)} · У ${f1(v.c)} · ${fk(v.k)} ккал', style: TextStyle(color: mute, fontSize: 13)),
+                SizedBox(height: 14),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: ctl,
+                      autofocus: true,
+                      keyboardType: TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => set(() {}),
+                      onSubmitted: (_) { if (g > 0) Navigator.pop(c, true); },
+                      decoration: InputDecoration(
+                        labelText: piece ? 'Количество, шт' : 'Граммовка, г',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                    ),
+                  ),
+                  if (unit != null) ...[
+                    SizedBox(width: 8),
+                    SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      style: ButtonStyle(visualDensity: VisualDensity.compact),
+                      segments: [ButtonSegment(value: false, label: Text('г')), ButtonSegment(value: true, label: Text('шт'))],
+                      selected: {piece},
+                      onSelectionChanged: (x) => set(() => piece = x.first),
+                    ),
+                  ],
+                ]),
+                SizedBox(height: 10),
+                Text(g > 0 ? '${f1(g)} г: Б ${f1(v.p * m)} · Ж ${f1(v.f * m)} · У ${f1(v.c * m)} · ${fk(v.k * m)} ккал' : 'Введите, сколько съели.',
+                    style: TextStyle(fontSize: 13)),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text('Отмена')),
+              FilledButton(onPressed: g > 0 ? () => Navigator.pop(c, true) : null, child: Text('Добавить')),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok != true) return false;
+    final n = parseNum(ctl.text) ?? 0;
+    final usePiece = piece && unit != null;
+    await insertEntry('${p['name']}', usePiece ? n * unit : n, v, (p['source'] as String?) ?? 'Мои продукты', pieces: usePiece ? n : null);
+    snack('Добавлено: ${p['name']}');
+    return true;
+  }
+
+  /// Новый продукт в список (без добавления в день).
+  Future<void> newProductDialog() async {
+    final n = TextEditingController(), pp = TextEditingController(), ff = TextEditingController(),
+        cc = TextEditingController(), kk = TextEditingController(), uu = TextEditingController();
+    String? warn;
+    Widget fld(TextEditingController t, String l, {Color? col, bool isNum = true}) => Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: TextField(
+            controller: t,
+            keyboardType: isNum ? TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+            decoration: InputDecoration(
+              labelText: l, isDense: true,
+              labelStyle: col == null ? null : TextStyle(color: col),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+        );
     await showDialog(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
-          title: Text('Мои продукты'),
+          backgroundColor: skin.dialog,
+          insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+          title: Text('Новый продукт'),
           content: SizedBox(
             width: 360,
-            child: products.isEmpty
-                ? Text('Здесь появятся продукты, сохранённые с галочкой «Запомнить продукт».')
-                : ListView(shrinkWrap: true, children: [
-                    for (final p in [...products])
-                      ListTile(
-                        title: Text('${p['name']}'),
-                        subtitle: Text('Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал на 100 г'
-                            '${p['unit_g'] != null && dn(p['unit_g']) > 0 ? ' · 1 шт = ${f1(dn(p['unit_g']))} г' : ''}', style: TextStyle(color: mute)),
-                        trailing: IconButton(
-                          icon: Icon(Icons.close, color: mute),
-                          onPressed: () async {
-                            try { await sb.from('products').delete().eq('id', '${p['id']}'); } catch (_) {}
-                            products.remove(p);
-                            set(() {});
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        onTap: () { Navigator.pop(c); nameC.text = '${p['name']}'; gramsF.requestFocus(); },
-                      ),
-                  ]),
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                fld(n, 'Название', isNum: false),
+                Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text('На 100 г продукта:', style: TextStyle(color: mute, fontSize: 13))),
+                Row(children: [Expanded(child: fld(pp, 'Белки', col: cP)), SizedBox(width: 8), Expanded(child: fld(ff, 'Жиры', col: cF))]),
+                Row(children: [Expanded(child: fld(cc, 'Углеводы', col: cC)), SizedBox(width: 8), Expanded(child: fld(kk, 'Ккал', col: cK))]),
+                fld(uu, 'Вес 1 шт, г — необязательно'),
+                if (warn != null) Text(warn!, style: TextStyle(color: skin.err)),
+              ]),
+            ),
           ),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text('Закрыть'))],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: Text('Отмена')),
+            FilledButton(
+              onPressed: () async {
+                final name = n.text.trim();
+                final v = Per100(parseNum(pp.text) ?? double.nan, parseNum(ff.text) ?? double.nan,
+                    parseNum(cc.text) ?? double.nan, parseNum(kk.text) ?? double.nan);
+                final u = parseNum(uu.text);
+                if (name.isEmpty) return set(() => warn = 'Введите название.');
+                if (!v.ok) return set(() => warn = 'Проверьте значения: числа не меньше 0, сумма БЖУ не больше 100 г, калорий не больше 950.');
+                await saveProduct(name, v, 'Мои продукты', unit: u != null && u > 0 ? u : null);
+                if (c.mounted) Navigator.pop(c);
+                snack('Продукт сохранён: $name');
+              },
+              child: Text('Сохранить'),
+            ),
+          ],
         ),
       ),
     );
@@ -1136,7 +1312,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'upd': await updatesMenu(); return;
       case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
-      case 'prod': return productsDialog();
+      case 'prod': return roomy(productsSheet);
       case 'clear': return clearDay();
       case 'out': return signOut();
       case 'pin':
@@ -1215,9 +1391,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   fieldViewBuilder: (c, ctl, fn, _) => TextField(
                     controller: ctl, focusNode: fn,
                     decoration: deco('Продукт', icon: Icons.search,
-                        suffixIcon: isAndroid || kIsWeb
-                            ? IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: Icon(Icons.qr_code_scanner, color: mute))
-                            : null),
+                        suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(tooltip: 'Мои продукты', onPressed: () => roomy(productsSheet), icon: Icon(Icons.bookmarks_outlined, color: mute)),
+                          if (isAndroid || kIsWeb)
+                            IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: Icon(Icons.qr_code_scanner, color: mute)),
+                          SizedBox(width: 4),
+                        ])),
                     textInputAction: TextInputAction.next, onSubmitted: (_) => gramsF.requestFocus(),
                   ),
                   optionsViewBuilder: (c, onSel, opts) => Align(

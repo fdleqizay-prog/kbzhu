@@ -37,7 +37,7 @@ class _ScanPageState extends State<ScanPage> {
             errorBuilder: (c, e, child) => const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('Нет доступа к камере. Разрешите приложению КБЖУ камеру в настройках телефона.',
+                child: Text('Нет доступа к камере. Разрешите приложению КБЖУfidle камеру в настройках телефона.',
                     textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
               ),
             ),

@@ -84,13 +84,32 @@ Future<void> applyWindowOpacity() async {
   try { await windowManager.setOpacity(look.value.opacity.clamp(.3, 1.0)); } catch (_) {}
 }
 
-/// Цвет и прозрачность фона виджета на телефоне.
+String _argb(Color c) => '${c.toARGB32()}';
+
+/// Цвета и прозрачность виджета на телефоне — как у выбранного стиля.
 Future<void> syncWidgetLook() async {
   if (!isAndroid) return;
+  final l = look.value, k = l.skin;
+  final bg = k.glass ? Color(l.t.widget) : k.cardFill.withAlpha(255);
+  final data = <String, String>{
+    'bg_color': _argb(bg),
+    'bg_alpha': '${(l.widgetAlpha * 255).round()}',
+    'tile_alpha': '${k.glass ? 40 : 255}',
+    'ink': _argb(k.ink),
+    'mute': _argb(k.mute),
+    'color_values': k.colorValues ? '1' : '0',
+    'btn_color': _argb((k.glass ? l.t.accent : (k.btnGrad?.last ?? k.btnFill)).withAlpha(255)),
+    'btn_alpha': '${k.glass ? 110 : (k.btnFill.a == 0 ? 60 : 255)}',
+    'btn_text': _argb(k.glass ? k.ink : (k.btnFill.a == 0 ? (k.btnEdge ?? k.ink) : k.btnText)),
+  };
+  for (var i = 0; i < 4; i++) {
+    data['dot$i'] = _argb(k.dots[i]);
+    data['tile$i'] = _argb((k.tileTints?[i] ?? k.tileFill).withAlpha(255));
+  }
   try {
-    final l = look.value;
-    await HomeWidget.saveWidgetData<String>('bg_color', '${l.skin.glass ? l.t.widget : l.skin.widget}');
-    await HomeWidget.saveWidgetData<String>('bg_alpha', '${(look.value.widgetAlpha * 255).round()}');
+    for (final e in data.entries) {
+      await HomeWidget.saveWidgetData<String>(e.key, e.value);
+    }
     await HomeWidget.updateWidget(qualifiedAndroidName: 'ru.kbzhu.kbzhu.KbzhuWidget');
   } catch (_) {}
 }

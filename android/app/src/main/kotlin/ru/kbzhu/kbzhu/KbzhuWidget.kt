@@ -6,6 +6,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -78,6 +81,15 @@ class KbzhuWidget : AppWidgetProvider() {
             }
         }
 
+        private fun col(prefs: android.content.SharedPreferences, key: String, def: Long): Int =
+            (prefs.getString(key, null)?.toLongOrNull() ?: def).toInt()
+
+        private fun amount(num: String, unit: String): CharSequence {
+            val sp = SpannableString("$num $unit")
+            sp.setSpan(RelativeSizeSpan(0.6f), num.length, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            return sp
+        }
+
         fun draw(context: Context) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, KbzhuWidget::class.java))
@@ -87,21 +99,50 @@ class KbzhuWidget : AppWidgetProvider() {
             val signedIn = !prefs.getString("wkey", null).isNullOrEmpty()
             fun v(k: String): String = if (fresh) (prefs.getString(k, "0") ?: "0") else "0"
 
-            val views = RemoteViews(context.packageName, R.layout.kbzhu_widget)
-            val bgColor = prefs.getString("bg_color", null)?.toLongOrNull()?.toInt() ?: 0xFF222B3E.toInt()
+            // Цвета выбранного в приложении стиля.
+            val bg = col(prefs, "bg_color", 0xFF222B3E)
             val bgAlpha = (prefs.getString("bg_alpha", null)?.toIntOrNull() ?: 230).coerceIn(0, 255)
-            views.setInt(R.id.bg, "setColorFilter", bgColor or 0xFF000000.toInt())
+            val tileAlpha = (prefs.getString("tile_alpha", null)?.toIntOrNull() ?: 40).coerceIn(0, 255)
+            val ink = col(prefs, "ink", 0xFFF3F5FA)
+            val mute = col(prefs, "mute", 0xB3E8EEFA)
+            val btn = col(prefs, "btn_color", 0xFFA98BFF)
+            val btnAlpha = (prefs.getString("btn_alpha", null)?.toIntOrNull() ?: 110).coerceIn(0, 255)
+            val btnText = col(prefs, "btn_text", 0xFFF3F5FA)
+
+            val views = RemoteViews(context.packageName, R.layout.kbzhu_widget)
+            views.setInt(R.id.bg, "setColorFilter", bg or 0xFF000000.toInt())
             views.setInt(R.id.bg, "setImageAlpha", bgAlpha)
-            views.setInt(R.id.sheen, "setImageAlpha", (bgAlpha * 0.8 + 50).toInt().coerceIn(0, 255))
             views.setTextViewText(R.id.title, if (signedIn) "Сегодня" else "Войдите в приложение")
-            views.setTextViewText(R.id.v_k, v("k") + " ккал")
-            views.setTextViewText(R.id.v_p, v("p") + " г")
-            views.setTextViewText(R.id.v_f, v("f") + " г")
-            views.setTextViewText(R.id.v_c, v("c") + " г")
+            views.setTextColor(R.id.title, mute)
+            views.setTextColor(R.id.refresh, mute)
+
+            val tiles = listOf(
+                Triple(R.id.t_p, Triple(R.id.d_p, R.id.l_p, R.id.v_p), Pair("p", "г")),
+                Triple(R.id.t_f, Triple(R.id.d_f, R.id.l_f, R.id.v_f), Pair("f", "г")),
+                Triple(R.id.t_c, Triple(R.id.d_c, R.id.l_c, R.id.v_c), Pair("c", "г")),
+                Triple(R.id.t_k, Triple(R.id.d_k, R.id.l_k, R.id.v_k), Pair("k", "ккал")),
+            )
+            val defDots = longArrayOf(0xFF7CC4FF, 0xFFFFA25C, 0xFF6FDC7A, 0xFFA98BFF)
+            val colorValues = prefs.getString("color_values", "0") == "1"
+            tiles.forEachIndexed { i, (tile, ids3, data) ->
+                val dot = col(prefs, "dot$i", defDots[i])
+                val tc = col(prefs, "tile$i", 0xFFFFFFFF)
+                views.setInt(tile, "setColorFilter", tc or 0xFF000000.toInt())
+                views.setInt(tile, "setImageAlpha", tileAlpha)
+                views.setTextColor(ids3.first, dot)
+                views.setTextColor(ids3.second, mute)
+                views.setTextViewText(ids3.third, amount(v(data.first), data.second))
+                views.setTextColor(ids3.third, if (colorValues) dot else ink)
+            }
+
+            views.setInt(R.id.add_bg, "setColorFilter", btn or 0xFF000000.toInt())
+            views.setInt(R.id.add_bg, "setImageAlpha", btnAlpha)
+            views.setTextColor(R.id.add_tx, btnText)
 
             val open = Intent(context, MainActivity::class.java)
-            views.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(
-                context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            val openPi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            views.setOnClickPendingIntent(R.id.root, openPi)
+            views.setOnClickPendingIntent(R.id.add, openPi)
             val again = Intent(context, KbzhuWidget::class.java).setAction(ACTION_REFRESH)
             views.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(
                 context, 1, again, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

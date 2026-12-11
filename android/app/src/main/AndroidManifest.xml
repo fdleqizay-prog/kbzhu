@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
-        android:label="КБЖУ"
+        android:label="КБЖУfidle"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -39,7 +39,7 @@
         <receiver
             android:name=".KbzhuWidget"
             android:exported="true"
-            android:label="КБЖУ">
+            android:label="КБЖУfidle">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
