@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
@@ -13,6 +14,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart';
 
+import 'dashboard.dart';
 import 'fall.dart';
 import 'foods.dart';
 import 'look.dart';
@@ -452,6 +454,20 @@ class Shell extends StatelessWidget {
       ));
 }
 
+/// Развернуть окно на весь экран (появятся плашки) или вернуть обычный размер.
+Future<void> toggleMaximize() async {
+  try {
+    if (await windowManager.isMaximized()) {
+      await windowManager.unmaximize();
+      final s = await SharedPreferences.getInstance();
+      if (s.getBool('pin') ?? true) await windowManager.setAlwaysOnBottom(true);
+    } else {
+      await windowManager.setAlwaysOnBottom(false);
+      await windowManager.maximize();
+    }
+  } catch (_) {}
+}
+
 class WinBar extends StatelessWidget {
   WinBar({super.key});
   @override
@@ -463,6 +479,7 @@ class WinBar extends StatelessWidget {
             Text('КБЖУfidle', style: TextStyle(color: mute, fontSize: 13)),
             Spacer(),
             IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: Icon(Icons.remove, color: mute)),
+            IconButton(iconSize: 15, tooltip: 'Развернуть на весь экран', onPressed: toggleMaximize, icon: Icon(Icons.crop_square, color: mute)),
             IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: Icon(Icons.close, color: mute)),
           ]),
         ),
@@ -478,14 +495,14 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthState extends State<AuthScreen> {
   final email = TextEditingController(), pass = TextEditingController();
+  bool signUp = false, busy = false;
+  String? err;
 
   @override
   void initState() {
     super.initState();
     if (isWin && widgetMode.value) setWidgetMode(false);
   }
-  bool signUp = false, busy = false;
-  String? err;
 
   String ru(String m) {
     final s = m.toLowerCase();
@@ -650,21 +667,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget stepsRow() {
     final n = stepsShown;
-    if (!isAndroid && n == null) return SizedBox.shrink();
+    if (!isAndroid && !kIsWeb && n == null) return SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(top: 12),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
-          onTap: stepsDialog,
+          onTap: !isAndroid && n == null ? iphoneSteps : stepsDialog,
           child: glass(
             r: 22, p: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(children: [
               Icon(Icons.directions_walk, color: mute),
               SizedBox(width: 10),
               Expanded(
-                child: Text(n == null ? (stepsErr == null ? 'Шаги: идёт подсчёт…' : 'Шаги: нажмите, чтобы включить') : '${grp(n)} шагов',
+                child: Text(n == null ? (!isAndroid ? 'Шаги с iPhone: нажмите, чтобы настроить' : (stepsErr == null ? 'Шаги: идёт подсчёт…' : 'Шаги: нажмите, чтобы включить')) : '${grp(n)} шагов',
                     style: TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
               ),
               if (n != null) Text('≈ ${fk(stepKcal(n, kg))} ккал сожжено', style: TextStyle(color: mute, fontSize: 13)),
@@ -673,6 +690,91 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  /// Личный ключ пользователя (для виджета и для шагов с iPhone).
+  Future<String?> personalKey() async {
+    try {
+      var r = await sb.from('widget_keys').select('key').maybeSingle();
+      r ??= await sb.from('widget_keys').insert({}).select('key').single();
+      return '${r['key']}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Инструкция: шаги из «Здоровья» на iPhone через приложение «Команды».
+  Future<void> iphoneSteps() async {
+    final key = await personalKey();
+    if (!mounted) return;
+    if (key == null) return snack('Нет связи с сервером. Попробуйте позже.');
+    final url = '$supaUrl/rest/v1/rpc/push_steps';
+    Widget copy(String label, String value) => Padding(
+          padding: EdgeInsets.only(top: 6, bottom: 6),
+          child: Container(
+            padding: EdgeInsets.fromLTRB(12, 6, 4, 6),
+            decoration: BoxDecoration(color: skin.tileFill, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(label, style: TextStyle(color: mute, fontSize: 12)),
+                  Text(value, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13)),
+                ]),
+              ),
+              IconButton(
+                tooltip: 'Скопировать',
+                icon: Icon(Icons.copy, size: 18, color: mute),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: value));
+                  snack('Скопировано: $label');
+                },
+              ),
+            ]),
+          ),
+        );
+    Widget step(String n, String t) => Padding(
+          padding: EdgeInsets.only(top: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 24, height: 24, alignment: Alignment.center,
+              decoration: BoxDecoration(color: cK.withAlpha(60), shape: BoxShape.circle),
+              child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+            SizedBox(width: 10),
+            Expanded(child: Text(t, style: TextStyle(fontSize: 14))),
+          ]),
+        );
+    await showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: skin.dialog,
+        insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+        title: Text('Шаги с iPhone'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Сайт сам не может читать шаги на iPhone, поэтому их будет отправлять встроенное приложение «Команды». Настраивается один раз, минут 5.',
+                  style: TextStyle(color: mute)),
+              step('1', 'Откройте приложение «Команды» на iPhone и нажмите «+» вверху справа — создаётся новая команда.'),
+              step('2', 'Нажмите «Добавить действие», найдите «Найти образцы Здоровья». Нажмите на слово «Тип» и выберите «Шаги». В «Дата начала» выберите «Сегодня». Если iPhone попросит доступ к «Здоровью» — разрешите.'),
+              step('3', 'Добавьте действие «Вычислить статистику» и выберите «Сумма».'),
+              step('4', 'Добавьте действие «Получить содержимое URL». В поле адреса вставьте:'),
+              copy('Адрес', url),
+              step('5', 'В этом же действии нажмите «Показать больше». Метод: POST. В «Заголовках» нажмите «Добавить новый заголовок»: слева apikey, справа вставьте:'),
+              copy('Значение заголовка apikey', supaKey),
+              step('6', 'В «Тексте запроса» оставьте JSON и добавьте два поля. Первое: тип «Текст», ключ k, значение — ваш личный ключ:'),
+              copy('Ваш личный ключ (никому не давайте)', key),
+              step('7', 'Второе поле: тип «Число», ключ s, значение — нажмите и выберите вверху над клавиатурой «Статистика» (результат шага 3).'),
+              step('8', 'Назовите команду «Шаги КБЖУfidle» и запустите её кнопкой ▶. Через минуту шаги появятся в приложении.'),
+              step('9', 'Чтобы шаги отправлялись сами: вкладка «Автоматизация» → «+» → «Время суток», например 21:00, «Ежедневно», «Запускать сразу» → выберите команду «Шаги КБЖУfidle». Можно сделать несколько таких автоматизаций на разное время.'),
+            ]),
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text('Готово'))],
+      ),
+    );
+    load();
   }
 
   Future<void> stepsDialog() async {
@@ -704,6 +806,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
         actions: [
           if (isAndroid && stepsErr != null) TextButton(onPressed: () { Navigator.pop(c); startSteps(); }, child: Text('Включить шагомер')),
+          if (!isAndroid) TextButton(onPressed: () { Navigator.pop(c); iphoneSteps(); }, child: Text('Шаги с iPhone')),
           FilledButton(
             onPressed: () {
               final v = parseNum(ctl.text);
@@ -1456,6 +1559,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               child: SizedBox(width: box.maxWidth / k, height: box.maxHeight / k, child: card(t, compact: true)),
             ),
           ),
+          if (look.value.fall != 0)
+            Positioned.fill(child: FallLayer(key: ValueKey('w${look.value.fall}'), kind: look.value.fall)),
           Positioned(
             top: 0, right: 0,
             child: IconButton(
@@ -1469,7 +1574,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ]);
       });
     }
-    return Center(
+    return LayoutBuilder(builder: (context, box) {
+    final wide = !isAndroid && box.maxWidth >= 1000;
+    final normal = Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 440),
         child: RefreshIndicator(
@@ -1487,6 +1594,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(onPressed: () => setDay(day.add(Duration(days: 1))), icon: Icon(Icons.chevron_right, color: mute), tooltip: 'Следующий день'),
+              if (!wide)
+                IconButton(
+                  tooltip: 'Развёрнутая версия',
+                  icon: Icon(Icons.dashboard_customize_outlined, color: mute),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DashboardPage(steps: stepsShown, kg: kg))),
+                ),
               PopupMenuButton<String>(
                 icon: Icon(Icons.more_horiz, color: mute),
                 onSelected: menu,
@@ -1542,6 +1655,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (!wide) return normal;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 440, child: normal),
+      Expanded(child: DashboardPanels(key: ValueKey('dash${dkey(day)}'), steps: stepsShown, kg: kg)),
+    ]);
+    });
   }
 }
 

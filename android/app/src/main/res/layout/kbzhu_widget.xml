@@ -27,7 +27,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Сегодня"
+                android:text=""
                 android:textColor="#B3E8EEFA"
                 android:textSize="12sp" />
             <TextView
@@ -91,9 +91,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:maxLines="1"
+                        android:fontFamily="sans-serif-medium"
                         android:text="0"
                         android:textColor="#FFF3F5FA"
-                        android:textSize="22sp" />
+                        android:textSize="25sp" />
                 </LinearLayout>
             </FrameLayout>
             <FrameLayout
@@ -142,9 +143,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:maxLines="1"
+                        android:fontFamily="sans-serif-medium"
                         android:text="0"
                         android:textColor="#FFF3F5FA"
-                        android:textSize="22sp" />
+                        android:textSize="25sp" />
                 </LinearLayout>
             </FrameLayout>
         </LinearLayout>
@@ -199,9 +201,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:maxLines="1"
+                        android:fontFamily="sans-serif-medium"
                         android:text="0"
                         android:textColor="#FFF3F5FA"
-                        android:textSize="22sp" />
+                        android:textSize="25sp" />
                 </LinearLayout>
             </FrameLayout>
             <FrameLayout
@@ -250,9 +253,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:maxLines="1"
+                        android:fontFamily="sans-serif-medium"
                         android:text="0"
                         android:textColor="#FFF3F5FA"
-                        android:textSize="22sp" />
+                        android:textSize="25sp" />
                 </LinearLayout>
             </FrameLayout>
         </LinearLayout>
@@ -274,8 +278,8 @@
                 android:gravity="center"
                 android:text="+  Добавить"
                 android:textColor="#FFF3F5FA"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:fontFamily="sans-serif-medium"
+                android:textSize="16sp" />
         </FrameLayout>
     </LinearLayout>
 </FrameLayout>

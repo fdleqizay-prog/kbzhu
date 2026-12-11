@@ -83,3 +83,33 @@ drop policy if exists own_steps on public.steps;
 create policy own_steps on public.steps for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 grant select, insert, update, delete on public.steps to authenticated;
+
+-- Обновление 1.3.0: данные развёрнутой версии (цели, вода, план тренировок, упражнения, вес).
+create table if not exists public.kv (
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  key text not null,
+  value jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, key)
+);
+alter table public.kv enable row level security;
+drop policy if exists own_kv on public.kv;
+create policy own_kv on public.kv for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, update, delete on public.kv to authenticated;
+
+-- Обновление 1.3.1: шаги с iPhone через приложение «Команды».
+create or replace function public.push_steps(k uuid, s numeric, d date default null)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into public.steps (user_id, day, steps)
+  select w.user_id, coalesce(d, (now() at time zone 'Europe/Moscow')::date), round(s)::int
+  from public.widget_keys w
+  where w.key = k and s between 0 and 300000
+  on conflict (user_id, day) do update set steps = greatest(public.steps.steps, excluded.steps);
+$$;
+revoke all on function public.push_steps(uuid, numeric, date) from public;
+grant execute on function public.push_steps(uuid, numeric, date) to anon, authenticated;

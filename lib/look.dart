@@ -76,7 +76,7 @@ Future<void> setLook(Look l) async {
     await s.setInt('look_style', l.style);
   } catch (_) {}
   if (old.opacity != l.opacity) await applyWindowOpacity();
-  if (old.theme != l.theme || old.widgetAlpha != l.widgetAlpha || old.style != l.style) await syncWidgetLook();
+  if (old.theme != l.theme || old.widgetAlpha != l.widgetAlpha || old.style != l.style || old.fall != l.fall) await syncWidgetLook();
 }
 
 Future<void> applyWindowOpacity() async {
@@ -90,18 +90,27 @@ String _argb(Color c) => '${c.toARGB32()}';
 Future<void> syncWidgetLook() async {
   if (!isAndroid) return;
   final l = look.value, k = l.skin;
-  final bg = k.glass ? Color(l.t.widget) : k.cardFill.withAlpha(255);
+  String list(List<Color> cs) => cs.map(_argb).join(',');
+  final bgGrad = k.glass ? l.t.bg : k.bg;
+  final btnGrad = k.glass
+      ? [const Color(0x29FFFFFF), l.t.accent.withAlpha(0x4D)]
+      : (k.btnGrad ?? [k.btnFill, k.btnFill]);
   final data = <String, String>{
-    'bg_color': _argb(bg),
+    'bg_grad': list(bgGrad),
+    'card': _argb(k.cardFill),
     'bg_alpha': '${(l.widgetAlpha * 255).round()}',
-    'tile_alpha': '${k.glass ? 40 : 255}',
+    'tile_alpha': '${(k.tileFill.a * 255).round().clamp(0, 255)}',
     'ink': _argb(k.ink),
     'mute': _argb(k.mute),
     'color_values': k.colorValues ? '1' : '0',
-    'btn_color': _argb((k.glass ? l.t.accent : (k.btnGrad?.last ?? k.btnFill)).withAlpha(255)),
-    'btn_alpha': '${k.glass ? 110 : (k.btnFill.a == 0 ? 60 : 255)}',
-    'btn_text': _argb(k.glass ? k.ink : (k.btnFill.a == 0 ? (k.btnEdge ?? k.ink) : k.btnText)),
+    'btn_grad': list(btnGrad),
+    'btn_r': '${k.btnR.clamp(2, 20)}',
+    'btn_text': _argb(k.btnText),
+    'fall': '${l.fall}',
+    'snow': _argb(k.dark ? const Color(0xFFFFFFFF) : const Color(0xFF9FB0C8)),
   };
+  if (k.cardEdge != null) data['card_edge'] = _argb(k.cardEdge!);
+  if (k.btnEdge != null) data['btn_edge'] = _argb(k.btnEdge!);
   for (var i = 0; i < 4; i++) {
     data['dot$i'] = _argb(k.dots[i]);
     data['tile$i'] = _argb((k.tileTints?[i] ?? k.tileFill).withAlpha(255));
@@ -109,6 +118,9 @@ Future<void> syncWidgetLook() async {
   try {
     for (final e in data.entries) {
       await HomeWidget.saveWidgetData<String>(e.key, e.value);
+    }
+    for (final key in ['card_edge', 'btn_edge']) {
+      if (!data.containsKey(key)) await HomeWidget.saveWidgetData<String>(key, null);
     }
     await HomeWidget.updateWidget(qualifiedAndroidName: 'ru.kbzhu.kbzhu.KbzhuWidget');
   } catch (_) {}
