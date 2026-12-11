@@ -176,14 +176,28 @@ class LookDialog extends StatelessWidget {
             width: 380,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                title('Стиль'),
+                title('Обычные темы'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (var i = 0; i < skins.length; i++)
-                    ChoiceChip(
-                      label: Text(skins[i].name),
-                      selected: l.style == i,
-                      onSelected: (_) => setLook(l.copy(style: i)),
-                    ),
+                    if (!skins[i].special)
+                      ChoiceChip(
+                        label: Text(skins[i].name),
+                        selected: l.style == i,
+                        onSelected: (_) => setLook(l.copy(style: i)),
+                      ),
+                ]),
+                title('Нестандартные темы'),
+                Text('Свои шрифты и рисунки фона. Шрифт скачивается из интернета при первом выборе.',
+                    style: TextStyle(fontSize: 12, color: l.skin.mute)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (var i = 0; i < skins.length; i++)
+                    if (skins[i].special)
+                      ChoiceChip(
+                        label: Text(skins[i].name),
+                        selected: l.style == i,
+                        onSelected: (_) => setLook(l.copy(style: i)),
+                      ),
                 ]),
                 if (l.skin.glass) title('Цвет стекла'),
                 if (l.skin.glass) Wrap(spacing: 10, runSpacing: 10, children: [

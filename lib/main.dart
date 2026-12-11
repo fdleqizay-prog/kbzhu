@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +18,7 @@ import 'package:window_manager/window_manager.dart';
 import 'dashboard.dart';
 import 'fall.dart';
 import 'foods.dart';
+import 'patterns.dart';
 import 'look.dart';
 import 'scan.dart';
 import 'steps.dart';
@@ -387,11 +389,43 @@ class App extends StatelessWidget {
               seedColor: l.skin.glass ? l.t.accent : l.skin.accent,
               brightness: l.skin.dark ? Brightness.dark : Brightness.light),
           scaffoldBackgroundColor: Colors.transparent,
-          fontFamily: l.skin.font == 'monospace' ? (isWin ? 'Consolas' : 'monospace') : (isWin ? 'Segoe UI' : null),
-          textTheme: ThemeData(brightness: l.skin.dark ? Brightness.dark : Brightness.light).textTheme.apply(bodyColor: l.skin.ink, displayColor: l.skin.ink),
+          fontFamily: skinFamily(l.skin),
+          textTheme: skinText(l.skin),
         ),
         home: Shell(),
       ));
+}
+
+/// Шрифт темы: Google Fonts (скачивается при первом выборе), иначе системный.
+String? skinFamily(Skin k) {
+  if (k.font == 'monospace') return isWin ? 'Consolas' : 'monospace';
+  if (k.font == null) return isWin ? 'Segoe UI' : null;
+  try {
+    return GoogleFonts.getFont(k.font!).fontFamily;
+  } catch (_) {
+    return null;
+  }
+}
+
+TextTheme skinText(Skin k) {
+  final base = ThemeData(brightness: k.dark ? Brightness.dark : Brightness.light).textTheme.apply(bodyColor: k.ink, displayColor: k.ink);
+  if (k.font == null || k.font == 'monospace') return base;
+  try {
+    return GoogleFonts.getTextTheme(k.font!, base);
+  } catch (_) {
+    return base;
+  }
+}
+
+/// Текст прямо на фоне (вне карточки).
+Color get onBg => skin.onBg ?? skin.ink;
+
+/// Объёмная рамка в стиле Windows 95.
+Border bevelBorder({bool inset = false}) {
+  const hi = Color(0xFFFFFFFF), lo = Color(0xFF404040), mid = Color(0xFF808080);
+  return inset
+      ? Border(top: BorderSide(color: mid, width: 2), left: BorderSide(color: mid, width: 2), bottom: BorderSide(color: hi, width: 2), right: BorderSide(color: hi, width: 2))
+      : Border(top: BorderSide(color: hi, width: 2), left: BorderSide(color: hi, width: 2), bottom: BorderSide(color: lo, width: 2), right: BorderSide(color: lo, width: 2));
 }
 
 Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeInsets.all(14), bool tile = false, bool edge = true, Color? tint}) {
@@ -403,7 +437,9 @@ Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeIns
       decoration: BoxDecoration(
         color: tint ?? (tile ? k.tileFill : k.cardFill),
         borderRadius: BorderRadius.circular(rr),
-        border: edge && e != null ? Border.all(color: e, width: tile ? 1 : k.cardEdgeW) : null,
+        border: k.bevel && edge
+            ? bevelBorder(inset: tile)
+            : (edge && e != null ? Border.all(color: e, width: tile ? k.tileEdgeW : k.cardEdgeW) : null),
         boxShadow: !edge ? null : (tile ? k.tileShadow : k.cardShadow),
       ),
       child: child,
@@ -411,14 +447,16 @@ Widget glass({required Widget child, double r = 22, EdgeInsets p = const EdgeIns
 }
 
 InputDecoration deco(String hint, {IconData? icon, String? suffix, Widget? suffixIcon}) {
-  final b = OutlineInputBorder(borderRadius: BorderRadius.circular(skin.inputR), borderSide: BorderSide(color: skin.inputEdge));
+  final InputBorder b = skin.inputLine
+      ? UnderlineInputBorder(borderSide: BorderSide(color: skin.inputEdge, width: 1.5))
+      : OutlineInputBorder(borderRadius: BorderRadius.circular(skin.inputR), borderSide: BorderSide(color: skin.inputEdge, width: skin.inputEdgeW));
   return InputDecoration(
     hintText: hint, hintStyle: TextStyle(color: mute),
     prefixIcon: icon == null ? null : Padding(padding: EdgeInsets.only(left: 14, right: 6), child: Icon(icon, color: mute)),
-    suffixText: suffix, suffixIcon: suffixIcon, filled: true, fillColor: skin.inputFill,
+    suffixText: suffix, suffixIcon: suffixIcon, filled: !skin.inputLine, fillColor: skin.inputFill,
     border: b, enabledBorder: b,
-    focusedBorder: b.copyWith(borderSide: BorderSide(color: skin.accent.withAlpha(0xB0), width: 1.5)),
-    contentPadding: EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+    focusedBorder: b.copyWith(borderSide: BorderSide(color: skin.accent.withAlpha(0xB0), width: math.max(1.5, skin.inputEdgeW))),
+    contentPadding: EdgeInsets.symmetric(horizontal: skin.inputLine ? 4 : 18, vertical: 18),
   );
 }
 
@@ -433,6 +471,7 @@ class Shell extends StatelessWidget {
             gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: l.skin.glass ? l.t.bg : l.skin.bg),
           ),
           child: Stack(fit: StackFit.expand, children: [
+            if (l.skin.pattern != null) Positioned.fill(child: CustomPaint(painter: PatternPainter(l.skin.pattern!))),
             if (l.fall != 0) Positioned.fill(child: FallLayer(key: ValueKey(l.fall), kind: l.fall)),
             SafeArea(
             child: Column(children: [
@@ -476,11 +515,11 @@ class WinBar extends StatelessWidget {
           height: 34,
           child: Row(children: [
             SizedBox(width: 14),
-            Text('КБЖУfidle', style: TextStyle(color: mute, fontSize: 13)),
+            Text('КБЖУfidle', style: TextStyle(color: onBg, fontSize: 13)),
             Spacer(),
-            IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: Icon(Icons.remove, color: mute)),
-            IconButton(iconSize: 15, tooltip: 'Развернуть на весь экран', onPressed: toggleMaximize, icon: Icon(Icons.crop_square, color: mute)),
-            IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: Icon(Icons.close, color: mute)),
+            IconButton(iconSize: 16, tooltip: 'Свернуть', onPressed: () => windowManager.minimize(), icon: Icon(Icons.remove, color: onBg)),
+            IconButton(iconSize: 15, tooltip: 'Развернуть на весь экран', onPressed: toggleMaximize, icon: Icon(Icons.crop_square, color: onBg)),
+            IconButton(iconSize: 16, tooltip: 'Закрыть', onPressed: () => windowManager.close(), icon: Icon(Icons.close, color: onBg)),
           ]),
         ),
       );
@@ -582,7 +621,7 @@ class BigButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(l.skin.btnR),
             color: l.skin.btnFill,
-            border: l.skin.btnEdge == null ? null : Border.all(color: l.skin.btnEdge!),
+            border: l.skin.bevel ? bevelBorder() : (l.skin.btnEdge == null ? null : Border.all(color: l.skin.btnEdge!, width: l.skin.tileEdgeW > 1 ? 2 : 1)),
             boxShadow: l.skin.btnShadow,
             gradient: l.skin.glass
                 ? LinearGradient(colors: [Color(0x29FFFFFF), l.t.accent.withAlpha(0x4D)])
@@ -1436,10 +1475,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   // ----- интерфейс -----
-  Widget tile(String label, Color dot, String val, String unit) => Expanded(
-        child: glass(
+  static const _tileIdx = {'Белки': 0, 'Жиры': 1, 'Углеводы': 2, 'Калории': 3};
+
+  Widget tile(String label, Color dot, String val, String unit) {
+    final i = _tileIdx[label] ?? 0;
+    final rot = skin.tileRot;
+    final w = glass(
           tile: true,
-          tint: skin.tileTints == null ? null : skin.tileTints![skin.dots.indexOf(dot).clamp(0, 3)],
+          tint: skin.tileTints == null ? null : skin.tileTints![i],
           p: EdgeInsets.fromLTRB(16, 12, 12, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
             Row(children: [
@@ -1458,8 +1501,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ),
           ]),
-        ),
-      );
+        );
+    return Expanded(child: rot == null ? w : Transform.rotate(angle: rot[i] * math.pi / 180, child: w));
+  }
 
   Widget maybeDrag(Widget w) => isWin && widgetMode.value ? DragToMoveArea(child: w) : w;
 
@@ -1475,9 +1519,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ])),
           )
         : Column(children: [Row(children: row1), SizedBox(height: 12), Row(children: row2)]);
+    final head = skin.header;
     return glass(
               r: compact ? 0 : 34, edge: !compact, p: EdgeInsets.all(16),
               child: Column(children: [
+                if (head != null && !compact)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(head, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700,
+                          color: skin.cardFill.a == 0 ? onBg : ink)),
+                    ),
+                  ),
                 stats,
                 SizedBox(height: 14),
                 RawAutocomplete<Map<String, dynamic>>(
@@ -1583,25 +1637,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           onRefresh: () async { await load(); await loadProducts(); },
           child: ListView(padding: EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
             Row(children: [
-              IconButton(onPressed: () => setDay(day.subtract(Duration(days: 1))), icon: Icon(Icons.chevron_left, color: mute), tooltip: 'Предыдущий день'),
+              IconButton(onPressed: () => setDay(day.subtract(Duration(days: 1))), icon: Icon(Icons.chevron_left, color: onBg), tooltip: 'Предыдущий день'),
               Expanded(
                 child: TextButton(
                   onPressed: () async {
                     final d = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(2020), lastDate: DateTime(2100));
                     if (d != null) setDay(d);
                   },
-                  child: Text(nice(day), style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w600)),
+                  child: Text(nice(day), style: TextStyle(color: onBg, fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
               ),
-              IconButton(onPressed: () => setDay(day.add(Duration(days: 1))), icon: Icon(Icons.chevron_right, color: mute), tooltip: 'Следующий день'),
+              IconButton(onPressed: () => setDay(day.add(Duration(days: 1))), icon: Icon(Icons.chevron_right, color: onBg), tooltip: 'Следующий день'),
               if (!wide)
                 IconButton(
                   tooltip: 'Развёрнутая версия',
-                  icon: Icon(Icons.dashboard_customize_outlined, color: mute),
+                  icon: Icon(Icons.dashboard_customize_outlined, color: onBg),
                   onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DashboardPage(steps: stepsShown, kg: kg))),
                 ),
               PopupMenuButton<String>(
-                icon: Icon(Icons.more_horiz, color: mute),
+                icon: Icon(Icons.more_horiz, color: onBg),
                 onSelected: menu,
                 itemBuilder: (c) => [
                   PopupMenuItem(value: 'look', child: Text('Внешний вид')),
@@ -1646,10 +1700,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ]),
               ),
             ] else if (loaded)
-              Padding(padding: EdgeInsets.only(top: 16), child: Text('За этот день записей нет', textAlign: TextAlign.center, style: TextStyle(color: mute))),
+              Padding(padding: EdgeInsets.only(top: 16), child: Text('За этот день записей нет', textAlign: TextAlign.center, style: TextStyle(color: onBg))),
             Padding(
               padding: EdgeInsets.only(top: 14),
-              child: Text('Данные о продуктах: Open Food Facts. Проверяйте по упаковке.', textAlign: TextAlign.center, style: TextStyle(color: mute, fontSize: 12)),
+              child: Text('Данные о продуктах: Open Food Facts. Проверяйте по упаковке.', textAlign: TextAlign.center, style: TextStyle(color: onBg.withAlpha(170), fontSize: 12)),
             ),
           ]),
         ),

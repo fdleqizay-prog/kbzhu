@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'fall.dart';
 import 'look.dart';
 import 'main.dart';
+import 'patterns.dart';
 import 'steps.dart';
 
 /// Хранилище «ключ — значение» пользователя (таблица kv в Supabase).
@@ -40,6 +41,7 @@ class DashboardPage extends StatelessWidget {
               gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: l.skin.glass ? l.t.bg : l.skin.bg),
             ),
             child: Stack(fit: StackFit.expand, children: [
+              if (l.skin.pattern != null) Positioned.fill(child: CustomPaint(painter: PatternPainter(l.skin.pattern!))),
               if (l.fall != 0) Positioned.fill(child: FallLayer(key: ValueKey('d${l.fall}'), kind: l.fall)),
               SafeArea(
                 child: Column(children: [
@@ -48,8 +50,8 @@ class DashboardPage extends StatelessWidget {
                     child: Row(children: [
                       TextButton.icon(
                         onPressed: () => Navigator.pop(context),
-                        icon: Icon(Icons.arrow_back, color: l.skin.ink),
-                        label: Text('Обычная версия', style: TextStyle(color: l.skin.ink)),
+                        icon: Icon(Icons.arrow_back, color: l.skin.onBg ?? l.skin.ink),
+                        label: Text('Обычная версия', style: TextStyle(color: l.skin.onBg ?? l.skin.ink)),
                       ),
                       const Spacer(),
                     ]),
