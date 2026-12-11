@@ -61,10 +61,11 @@ class Entry {
   final String id, name;
   final String? source;
   final double grams;
+  final double? pieces; // сколько штук, если добавляли поштучно
   final Per100 v;
   Entry(Map m)
       : id = '${m['id']}', name = '${m['name']}', source = m['source'] as String?,
-        grams = dn(m['grams']), v = Per100.of(m);
+        grams = dn(m['grams']), pieces = m['pieces'] == null ? null : dn(m['pieces']), v = Per100.of(m);
   double get p => v.p * grams / 100;
   double get f => v.f * grams / 100;
   double get c => v.c * grams / 100;
@@ -575,6 +576,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool searching = false, loaded = false;
   String? err;
   final nameC = TextEditingController(), gramsC = TextEditingController();
+  bool byPiece = false; // в поле граммовки вводятся штуки
   final nameF = FocusNode(), gramsF = FocusNode();
   Timer? timer;
 
@@ -587,6 +589,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     setupWidget();
     timer = Timer.periodic(const Duration(seconds: 60), (_) => tick());
     widgetMode.addListener(_onMode);
+    nameC.addListener(_onName);
+  }
+
+  void _onName() {
+    if (!mounted) return;
+    if (unitFor(nameC.text) == null && byPiece) byPiece = false;
+    setState(() {});
+  }
+
+  /// Вес одной штуки сохранённого продукта, если он указан.
+  double? unitFor(String name) {
+    final p = savedProduct(name.trim());
+    final u = p == null || p['unit_g'] == null ? null : dn(p['unit_g']);
+    return u != null && u > 0 ? u : null;
   }
 
   void _onMode() {
@@ -712,10 +728,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final name = nameC.text.trim();
     final g = parseNum(gramsC.text);
     if (name.isEmpty) { nameF.requestFocus(); return snack('Введите продукт'); }
-    if (g == null || g <= 0) { gramsF.requestFocus(); return snack('Введите граммовку'); }
+    if (g == null || g <= 0) { gramsF.requestFocus(); return snack(byPiece ? 'Введите количество' : 'Введите граммовку'); }
     final saved = savedProduct(name);
     if (saved != null) {
-      await insertEntry('${saved['name']}', g, Per100.of(saved), (saved['source'] as String?) ?? 'Мои продукты');
+      final unit = unitFor(name);
+      final piece = byPiece && unit != null;
+      await insertEntry('${saved['name']}', piece ? g * unit : g, Per100.of(saved), (saved['source'] as String?) ?? 'Мои продукты',
+          pieces: piece ? g : null);
       return clearInputs();
     }
     await roomy(() => pickAndAdd(name, g));
@@ -775,40 +794,50 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<EntryOut?> showEntryDialog(EntryDialog d) => showDialog<EntryOut>(context: context, builder: (_) => d);
 
   Future<void> saveNew(EntryOut o, String src) async {
-    if (o.save) await saveProduct(o.name, o.v, src);
-    await insertEntry(o.name, o.grams, o.v, src);
+    if (o.save) await saveProduct(o.name, o.v, src, unit: o.unit);
+    await insertEntry(o.name, o.grams, o.v, src, pieces: o.pieces);
     clearInputs();
   }
 
-  void clearInputs() { nameC.clear(); gramsC.clear(); nameF.requestFocus(); }
+  void clearInputs() { byPiece = false; nameC.clear(); gramsC.clear(); nameF.requestFocus(); }
 
-  Future<void> insertEntry(String name, double g, Per100 v, String? src) async {
+  Future<void> insertEntry(String name, double g, Per100 v, String? src, {double? pieces}) async {
     try {
-      await sb.from('entries').insert({'day': dkey(day), 'name': name, 'grams': g, 'p': v.p, 'f': v.f, 'c': v.c, 'kcal': v.k, 'source': src});
+      await sb.from('entries').insert({
+        'day': dkey(day), 'name': name, 'grams': g, 'p': v.p, 'f': v.f, 'c': v.c, 'kcal': v.k, 'source': src,
+        if (pieces != null) 'pieces': pieces,
+      });
     } catch (_) {
       snack('Не удалось сохранить. Проверьте интернет.');
     }
     await load();
   }
 
-  Future<void> saveProduct(String name, Per100 v, String? src) async {
+  Future<void> saveProduct(String name, Per100 v, String? src, {double? unit}) async {
     try {
       await sb.from('products').upsert({
         'user_id': sb.auth.currentUser!.id, 'name': name, 'p': v.p, 'f': v.f, 'c': v.c, 'kcal': v.k, 'source': src,
+        if (unit != null) 'unit_g': unit,
       }, onConflict: 'user_id,name');
       await loadProducts();
     } catch (_) {}
   }
 
   Future<void> edit(Entry e) async {
-    final out = await showEntryDialog(EntryDialog(title: 'Изменить запись', note: '', name: e.name, grams: e.grams, v: e.v, source: e.source, edit: true));
+    final pc = e.pieces;
+    final out = await showEntryDialog(EntryDialog(
+        title: 'Изменить запись', note: '', name: e.name, grams: e.grams, v: e.v, source: e.source, edit: true,
+        pieces: pc, unit: pc != null && pc > 0 ? e.grams / pc : unitFor(e.name)));
     if (out == null) return;
     try {
       if (out.delete) {
         await sb.from('entries').delete().eq('id', e.id);
       } else {
-        await sb.from('entries').update({'name': out.name, 'grams': out.grams, 'p': out.v.p, 'f': out.v.f, 'c': out.v.c, 'kcal': out.v.k}).eq('id', e.id);
-        if (out.save) await saveProduct(out.name, out.v, e.source);
+        await sb.from('entries').update({
+          'name': out.name, 'grams': out.grams, 'p': out.v.p, 'f': out.v.f, 'c': out.v.c, 'kcal': out.v.k,
+          if (out.pieces != null || e.pieces != null) 'pieces': out.pieces,
+        }).eq('id', e.id);
+        if (out.save) await saveProduct(out.name, out.v, e.source, unit: out.unit);
       }
     } catch (_) {
       snack('Не удалось сохранить. Проверьте интернет.');
@@ -893,7 +922,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     for (final p in [...products])
                       ListTile(
                         title: Text('${p['name']}'),
-                        subtitle: Text('Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал на 100 г', style: const TextStyle(color: mute)),
+                        subtitle: Text('Б ${f1(dn(p['p']))} · Ж ${f1(dn(p['f']))} · У ${f1(dn(p['c']))} · ${fk(dn(p['kcal']))} ккал на 100 г'
+                            '${p['unit_g'] != null && dn(p['unit_g']) > 0 ? ' · 1 шт = ${f1(dn(p['unit_g']))} г' : ''}', style: const TextStyle(color: mute)),
                         trailing: IconButton(
                           icon: const Icon(Icons.close, color: mute),
                           onPressed: () async {
@@ -1036,7 +1066,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 TextField(
                   controller: gramsC, focusNode: gramsF,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г'),
+                  decoration: unitFor(nameC.text) == null
+                      ? deco('Граммовка', icon: Icons.scale_outlined, suffix: 'г')
+                      : deco(byPiece ? 'Количество' : 'Граммовка', icon: Icons.scale_outlined,
+                          suffixIcon: Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: TextButton(
+                              onPressed: () => setState(() => byPiece = !byPiece),
+                              child: Text(byPiece ? 'шт ⇄ г' : 'г ⇄ шт'),
+                            ),
+                          )),
                   onSubmitted: (_) => add(),
                 ),
                 const SizedBox(height: 14),
@@ -1124,7 +1163,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
-                              Text('${f1(e.grams)} г · Б ${f1(e.p)} · Ж ${f1(e.f)} · У ${f1(e.c)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: mute, fontSize: 13)),
+                              Text('${e.pieces != null ? '${f1(e.pieces!)} шт · ' : ''}${f1(e.grams)} г · Б ${f1(e.p)} · Ж ${f1(e.f)} · У ${f1(e.c)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: mute, fontSize: 13)),
                             ]),
                           ),
                           Text('${fk(e.k)} ккал'),
@@ -1152,17 +1191,18 @@ class EntryOut {
   final bool delete, save;
   final String name;
   final double grams;
+  final double? pieces, unit;
   final Per100 v;
-  EntryOut(this.name, this.grams, this.v, this.save, {this.delete = false});
+  EntryOut(this.name, this.grams, this.v, this.save, {this.delete = false, this.pieces, this.unit});
 }
 
 class EntryDialog extends StatefulWidget {
   final String title, note, name;
-  final double? grams;
+  final double? grams, pieces, unit;
   final Per100? v;
   final String? source;
   final bool edit;
-  const EntryDialog({super.key, required this.title, required this.note, required this.name, this.grams, this.v, this.source, this.edit = false});
+  const EntryDialog({super.key, required this.title, required this.note, required this.name, this.grams, this.v, this.source, this.edit = false, this.pieces, this.unit});
   @override
   State<EntryDialog> createState() => _EntryDialogState();
 }
@@ -1174,7 +1214,32 @@ class _EntryDialogState extends State<EntryDialog> {
   late final f = TextEditingController(text: widget.v == null ? '' : f1(widget.v!.f));
   late final c = TextEditingController(text: widget.v == null ? '' : f1(widget.v!.c));
   late final k = TextEditingController(text: widget.v == null ? '' : fk(widget.v!.k));
+  late final u = TextEditingController(text: widget.unit == null ? '' : f1(widget.unit!));
+  late final q = TextEditingController(text: widget.pieces == null ? '' : f1(widget.pieces!));
+  late bool byPiece = widget.pieces != null && (widget.unit ?? 0) > 0;
   late bool save = !widget.edit;
+
+  double? get unit { final x = parseNum(u.text); return x != null && x > 0 ? x : null; }
+  double get grams {
+    final un = unit;
+    if (byPiece && un != null) return (parseNum(q.text) ?? 0) * un;
+    return parseNum(g.text) ?? 0;
+  }
+
+  void switchMode(bool piece) {
+    final un = unit;
+    if (un == null) return;
+    setState(() {
+      if (piece && !byPiece) {
+        final gr = parseNum(g.text);
+        if (gr != null && gr > 0) q.text = f1(gr / un);
+      } else if (!piece && byPiece) {
+        final qq = parseNum(q.text);
+        if (qq != null && qq > 0) g.text = f1(qq * un);
+      }
+      byPiece = piece;
+    });
+  }
   String? warn;
 
   Per100 get v => Per100(parseNum(p.text) ?? double.nan, parseNum(f.text) ?? double.nan, parseNum(c.text) ?? double.nan, parseNum(k.text) ?? double.nan);
@@ -1197,18 +1262,21 @@ class _EntryDialogState extends State<EntryDialog> {
       );
 
   void submit() {
-    final name = n.text.trim(), grams = parseNum(g.text) ?? 0, vv = v;
+    final name = n.text.trim(), gr = grams, vv = v;
+    final piece = byPiece && unit != null;
     if (name.isEmpty) return setState(() => warn = 'Введите название.');
-    if (grams <= 0) return setState(() => warn = 'Введите граммовку.');
+    if (gr <= 0) return setState(() => warn = piece ? 'Введите количество.' : 'Введите граммовку.');
     if (!vv.ok) return setState(() => warn = 'Проверьте значения: числа не меньше 0, сумма БЖУ не больше 100 г, калорий не больше 950.');
-    Navigator.pop(context, EntryOut(name, grams, vv, save));
+    Navigator.pop(context, EntryOut(name, gr, vv, save, pieces: piece ? parseNum(q.text) : null, unit: unit));
   }
 
   @override
   Widget build(BuildContext context) {
-    final grams = parseNum(g.text) ?? 0, vv = v, m = grams / 100;
+    final grams = this.grams, vv = v, m = grams / 100;
+    final hasUnit = unit != null;
+    if (!hasUnit && byPiece) byPiece = false;
     final preview = grams > 0 && vv.ok
-        ? 'На ${f1(grams)} г: Б ${f1(vv.p * m)} · Ж ${f1(vv.f * m)} · У ${f1(vv.c * m)} · ${fk(vv.k * m)} ккал'
+        ? 'На ${byPiece && hasUnit ? '${f1(parseNum(q.text) ?? 0)} шт (${f1(grams)} г)' : '${f1(grams)} г'}: Б ${f1(vv.p * m)} · Ж ${f1(vv.f * m)} · У ${f1(vv.c * m)} · ${fk(vv.k * m)} ккал'
         : 'Заполните граммовку и значения на 100 г (дробные — через запятую).';
     final noValues = widget.v == null;
     return AlertDialog(
@@ -1222,10 +1290,26 @@ class _EntryDialogState extends State<EntryDialog> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (widget.note.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(widget.note, style: const TextStyle(color: mute))),
             field(n, 'Продукт', number: false),
-            field(g, 'Граммовка, г'),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: byPiece ? field(q, 'Количество, шт') : field(g, 'Граммовка, г')),
+              if (hasUnit) ...[
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    segments: const [ButtonSegment(value: false, label: Text('г')), ButtonSegment(value: true, label: Text('шт'))],
+                    selected: {byPiece},
+                    onSelectionChanged: (x) => switchMode(x.first),
+                  ),
+                ),
+              ],
+            ]),
             const Padding(padding: EdgeInsets.fromLTRB(4, 2, 4, 8), child: Text('На 100 г продукта:', style: TextStyle(color: mute, fontSize: 13))),
             Row(children: [Expanded(child: field(p, 'Белки', dot: cP, autofocus: noValues)), const SizedBox(width: 8), Expanded(child: field(f, 'Жиры', dot: cF))]),
             Row(children: [Expanded(child: field(c, 'Углеводы', dot: cC)), const SizedBox(width: 8), Expanded(child: field(k, 'Ккал', dot: cK))]),
+            field(u, 'Вес 1 шт, г — необязательно'),
             Container(
               width: double.infinity, padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: glassFill, borderRadius: BorderRadius.circular(14)),

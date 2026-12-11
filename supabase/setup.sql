@@ -66,3 +66,7 @@ as $$
 $$;
 revoke all on function public.widget_totals(uuid, date) from public;
 grant execute on function public.widget_totals(uuid, date) to anon, authenticated;
+
+-- Обновление 1.0.7: вес одной штуки и количество штук.
+alter table public.products add column if not exists unit_g numeric;
+alter table public.entries add column if not exists pieces numeric;
