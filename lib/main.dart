@@ -18,6 +18,7 @@ import 'foods.dart';
 import 'look.dart';
 import 'scan.dart';
 import 'steps.dart';
+import 'updater.dart';
 
 // Адрес и ключ Supabase подставляются при сборке (секреты GitHub).
 const supaUrl = String.fromEnvironment('SUPABASE_URL');
@@ -730,6 +731,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     widgetMode.addListener(_onMode);
     nameC.addListener(_onName);
     bodyKg().then((v) { kg = v; if (mounted) setState(() {}); });
+    Future.delayed(Duration(seconds: 5), autoCheck);
     if (isAndroid) {
       counter.onSteps = _onSteps;
       StepCounter.savedToday().then((v) { stepsLocal = v; if (mounted) setState(() {}); });
@@ -795,7 +797,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (s == AppLifecycleState.resumed) tick();
   }
 
+  // ----- автообновление -----
+  DateTime _lastCheck = DateTime(2000);
+  String? _offered;
+
+  Future<void> autoCheck() async {
+    if (!mounted || !updatesSupported || appVersion == '0.0.0') return;
+    if (!await autoUpdateOn()) return;
+    _lastCheck = DateTime.now();
+    UpdateInfo? u;
+    try { u = await checkUpdate(); } catch (_) { return; }
+    if (u == null || u.version == _offered || !mounted) return;
+    _offered = u.version;
+    final info = u;
+    await roomy(() => offerUpdate(context, info));
+  }
+
+  Future<void> updatesMenu() async {
+    final u = await showDialog<UpdateInfo>(context: context, builder: (_) => UpdatesDialog());
+    if (u != null && mounted) await offerUpdate(context, u);
+  }
+
   void tick() {
+    if (DateTime.now().difference(_lastCheck).inHours >= 6) autoCheck();
     final now = dkey(today());
     if (now != todayKey) {
       if (dkey(day) == todayKey) day = today();
@@ -1109,6 +1133,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> menu(String v) async {
     switch (v) {
       case 'widget': await setWidgetMode(true); return;
+      case 'upd': await updatesMenu(); return;
       case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
       case 'prod': return productsDialog();
@@ -1294,6 +1319,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   if (isWin) PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
                   if (isWin) PopupMenuItem(value: 'pin', child: Text('Закрепить / открепить на рабочем столе')),
                   if (isWin) PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
+                  if (updatesSupported) PopupMenuItem(value: 'upd', child: Text('Обновления')),
                   PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
                 ],
               ),
