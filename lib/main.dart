@@ -398,6 +398,7 @@ String get webAppUrl {
 String authRu(String m) {
   final s = m.toLowerCase();
   if (s.contains('invalid login')) return 'Неверная почта или пароль.';
+  if (s.contains('token') || s.contains('otp')) return 'Код неверный или устарел. Проверьте цифры или нажмите «Отправить код ещё раз».';
   if (s.contains('already registered') || s.contains('already been registered')) return 'Эта почта уже зарегистрирована — войдите.';
   if (s.contains('rate limit') || s.contains('security purposes')) return 'Слишком много попыток, подождите немного и попробуйте снова.';
   if (s.contains('not authorized')) return 'Сервер пока не может отправить письмо на эту почту (в Supabase не настроена своя почта для писем).';
@@ -593,9 +594,11 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthState extends State<AuthScreen> {
-  final email = TextEditingController(), pass = TextEditingController();
+  final email = TextEditingController(), pass = TextEditingController(), code = TextEditingController();
   bool signUp = false, busy = false;
   String? err, info;
+  /// Ждём код из письма: 'signup' — подтверждение регистрации, 'recovery' — сброс пароля.
+  String? codeFor;
 
   @override
   void initState() {
@@ -607,15 +610,11 @@ class _AuthState extends State<AuthScreen> {
 
   String ru(String m) => authRu(m);
 
-  /// «Забыли пароль?»: письмо со ссылкой; ссылка открывает веб-версию, там задаётся новый пароль.
-  Future<void> forgot() async {
-    final e = email.text.trim();
-    if (!e.contains('@')) return setState(() { info = null; err = 'Впишите почту в поле выше и снова нажмите «Забыли пароль?».'; });
+  /// Общая обёртка: крутилка на кнопке, ошибки по-русски.
+  Future<void> run(Future<void> Function() f) async {
     setState(() { busy = true; err = null; info = null; });
     try {
-      await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
-      info = 'Если такой аккаунт есть, на $e придёт письмо со ссылкой. Откройте её — в браузере откроется приложение, '
-          'там задайте новый пароль. Потом входите с ним на любом устройстве. Письма нет — проверьте «Спам».';
+      await f();
     } on AuthException catch (x) {
       err = ru(x.message);
     } catch (_) {
@@ -624,28 +623,109 @@ class _AuthState extends State<AuthScreen> {
     if (mounted) setState(() => busy = false);
   }
 
+  void askCode(String kind, String e) {
+    codeFor = kind;
+    code.clear();
+    info = kind == 'signup'
+        ? 'Мы отправили код на $e. Введите его, чтобы подтвердить почту. Письма нет — проверьте «Спам».'
+        : 'Если такой аккаунт есть, на $e придёт письмо с кодом. Введите его, затем задайте новый пароль. Письма нет — проверьте «Спам».';
+  }
+
+  /// «Забыли пароль?»: письмо с кодом.
+  Future<void> forgot() async {
+    final e = email.text.trim();
+    if (!e.contains('@')) return setState(() { info = null; err = 'Впишите почту в поле выше и снова нажмите «Забыли пароль?».'; });
+    await run(() async {
+      await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
+      askCode('recovery', e);
+    });
+  }
+
+  /// Отправить код ещё раз.
+  Future<void> resend() async {
+    final e = email.text.trim();
+    final kind = codeFor;
+    await run(() async {
+      if (kind == 'signup') {
+        await sb.auth.resend(type: OtpType.signup, email: e);
+      } else {
+        await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
+      }
+      askCode(kind ?? 'recovery', e);
+    });
+  }
+
+  /// Проверить код. После кода сброса откроется экран «Новый пароль».
+  Future<void> verify() async {
+    final e = email.text.trim(), t = code.text.replaceAll(RegExp(r'\D'), '');
+    if (t.length < 6) return setState(() { info = null; err = 'Введите код из письма — только цифры.'; });
+    final kind = codeFor;
+    await run(() async {
+      if (kind == 'recovery') {
+        recovering.value = true;
+        try {
+          await sb.auth.verifyOTP(type: OtpType.recovery, email: e, token: t);
+        } catch (_) {
+          recovering.value = false;
+          rethrow;
+        }
+      } else {
+        await sb.auth.verifyOTP(type: OtpType.email, email: e, token: t);
+      }
+    });
+    // При ошибке остаёмся на шаге с кодом и показываем, что пошло не так.
+    if (mounted && err != null) setState(() {});
+  }
+
   Future<void> go() async {
     final e = email.text.trim(), p = pass.text;
     if (!e.contains('@')) return setState(() => err = 'Введите почту.');
     if (p.length < 6) return setState(() => err = 'Пароль — минимум 6 символов.');
-    setState(() { busy = true; err = null; });
-    try {
+    await run(() async {
       if (signUp) {
         final r = await sb.auth.signUp(email: e, password: p);
-        if (r.session == null) err = 'Аккаунт создан. Подтвердите почту по ссылке из письма, затем войдите.';
-      } else if (recovering.value) {
-        recovering.value = false;
-        await sb.auth.signInWithPassword(email: e, password: p);
+        if (r.session == null) askCode('signup', e);
       } else {
-        await sb.auth.signInWithPassword(email: e, password: p);
+        recovering.value = false;
+        try {
+          await sb.auth.signInWithPassword(email: e, password: p);
+        } on AuthException catch (x) {
+          // Почта ещё не подтверждена — шлём код заново и просим ввести его.
+          if (!x.message.toLowerCase().contains('email not confirmed')) rethrow;
+          await sb.auth.resend(type: OtpType.signup, email: e);
+          askCode('signup', e);
+        }
       }
-    } on AuthException catch (x) {
-      err = ru(x.message);
-    } catch (_) {
-      err = 'Нет связи с сервером. Проверьте интернет.';
-    }
-    if (mounted) setState(() => busy = false);
+    });
   }
+
+  Widget codeStep() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(codeFor == 'signup' ? 'Подтвердите почту' : 'Сброс пароля', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
+        SizedBox(height: 4),
+        Text(email.text.trim(), style: TextStyle(color: mute)),
+        SizedBox(height: 18),
+        TextField(
+          controller: code,
+          keyboardType: TextInputType.number,
+          autofillHints: [AutofillHints.oneTimeCode],
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+          style: TextStyle(fontSize: 22, letterSpacing: 6),
+          decoration: deco('Код из письма', icon: Icons.pin_outlined),
+          onSubmitted: (_) => verify(),
+        ),
+        if (err != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(err!, style: TextStyle(color: skin.err))),
+        if (info != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(info!)),
+        SizedBox(height: 16),
+        BigButton(label: codeFor == 'signup' ? 'Подтвердить' : 'Дальше', busy: busy, onTap: verify),
+        TextButton(
+          onPressed: busy ? null : resend,
+          child: Text('Отправить код ещё раз', style: TextStyle(color: mute)),
+        ),
+        TextButton(
+          onPressed: busy ? null : () => setState(() { codeFor = null; err = null; info = null; }),
+          child: Text('Назад', style: TextStyle(color: mute)),
+        ),
+      ]);
 
   @override
   Widget build(BuildContext context) => Center(
@@ -655,10 +735,10 @@ class _AuthState extends State<AuthScreen> {
             constraints: BoxConstraints(maxWidth: 400),
             child: glass(
               r: 34, p: EdgeInsets.all(20),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              child: codeFor != null ? codeStep() : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('КБЖУfidle', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
                 SizedBox(height: 4),
-                Text(signUp ? 'Создайте аккаунт — подойдёт любая почта.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
+                Text(signUp ? 'Создайте аккаунт — на почту придёт код для подтверждения.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
                     style: TextStyle(color: mute)),
                 SizedBox(height: 18),
                 TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: [AutofillHints.email],
@@ -685,7 +765,7 @@ class _AuthState extends State<AuthScreen> {
       );
 }
 
-/// Экран «Новый пароль» — открывается, когда пришли по ссылке из письма.
+/// Экран «Новый пароль» — открывается после кода (или ссылки) из письма.
 class NewPasswordScreen extends StatefulWidget {
   NewPasswordScreen({super.key});
   @override
