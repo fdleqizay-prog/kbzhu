@@ -21,6 +21,7 @@ import 'foods.dart';
 import 'patterns.dart';
 import 'look.dart';
 import 'scan.dart';
+import 'social.dart';
 import 'steps.dart';
 import 'updater.dart';
 
@@ -595,6 +596,7 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthState extends State<AuthScreen> {
   final email = TextEditingController(), pass = TextEditingController(), code = TextEditingController();
+  final firstC = TextEditingController(), lastC = TextEditingController();
   bool signUp = false, busy = false;
   String? err, info;
   /// Ждём код из письма: 'signup' — подтверждение регистрации, 'recovery' — сброс пароля.
@@ -681,9 +683,11 @@ class _AuthState extends State<AuthScreen> {
     final e = email.text.trim(), p = pass.text;
     if (!e.contains('@')) return setState(() => err = 'Введите почту.');
     if (p.length < 6) return setState(() => err = 'Пароль — минимум 6 символов.');
+    final fn = firstC.text.trim(), ln = lastC.text.trim();
+    if (signUp && (fn.isEmpty || ln.isEmpty)) return setState(() => err = 'Впишите имя и фамилию.');
     await run(() async {
       if (signUp) {
-        final r = await sb.auth.signUp(email: e, password: p);
+        final r = await sb.auth.signUp(email: e, password: p, data: {'first_name': fn, 'last_name': ln});
         if (r.session == null) askCode('signup', e);
       } else {
         recovering.value = false;
@@ -741,6 +745,14 @@ class _AuthState extends State<AuthScreen> {
                 Text(signUp ? 'Создайте аккаунт — на почту придёт код для подтверждения.' : 'Войдите, чтобы записи были на всех ваших устройствах.',
                     style: TextStyle(color: mute)),
                 SizedBox(height: 18),
+                if (signUp) ...[
+                  TextField(controller: firstC, textCapitalization: TextCapitalization.words, autofillHints: [AutofillHints.givenName],
+                      decoration: deco('Имя', icon: Icons.person_outline), textInputAction: TextInputAction.next),
+                  SizedBox(height: 12),
+                  TextField(controller: lastC, textCapitalization: TextCapitalization.words, autofillHints: [AutofillHints.familyName],
+                      decoration: deco('Фамилия', icon: Icons.badge_outlined), textInputAction: TextInputAction.next),
+                  SizedBox(height: 12),
+                ],
                 TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: [AutofillHints.email],
                     decoration: deco('Почта', icon: Icons.mail_outline), textInputAction: TextInputAction.next),
                 SizedBox(height: 12),
@@ -881,6 +893,47 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   final nameC = TextEditingController(), gramsC = TextEditingController();
   bool byPiece = false; // в поле граммовки вводятся штуки
 
+  // ----- огонёк и друзья -----
+  Streak? streak;
+  DateTime _streakAt = DateTime(2000);
+
+  Future<void> refreshStreak({bool force = false}) async {
+    if (!force && DateTime.now().difference(_streakAt).inSeconds < 50) return;
+    _streakAt = DateTime.now();
+    final s = await loadStreak();
+    if (s != null && mounted) setState(() => streak = s);
+  }
+
+  /// При первом запуске новой версии: создать профиль и спросить имя, если его нет.
+  Future<void> initSocial() async {
+    final p = await loadProfile();
+    if (p == null || !mounted) return;
+    if (p.first.isEmpty) {
+      final s = await SharedPreferences.getInstance();
+      final k = 'askedName_${sb.auth.currentUser?.id}';
+      if (s.getBool(k) == true || !mounted) return;
+      await s.setBool(k, true);
+      await roomy(() => askName(context, first: true));
+    }
+  }
+
+  Future<void> friends() => roomy(() async {
+        await showDialog(context: context, builder: (_) => FriendsDialog());
+      });
+
+  Future<void> streakInfo() async {
+    final s = streak;
+    if (s == null) return;
+    final go = await roomy2(() => showStreakInfo(context, s));
+    if (go == true) await friends();
+  }
+
+  Future<T?> roomy2<T>(Future<T?> Function() f) async {
+    T? r;
+    await roomy(() async { r = await f(); });
+    return r;
+  }
+
   // ----- шаги -----
   final counter = StepCounter();
   int? stepsDay, stepsLocal; // с сервера за выбранный день; с датчика за сегодня
@@ -908,7 +961,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _sentAt = now;
       final uid = sb.auth.currentUser?.id;
       if (uid != null) {
-        sb.from('steps').upsert({'user_id': uid, 'day': dkey(today()), 'steps': n}, onConflict: 'user_id,day').then((_) {}, onError: (_) {});
+        sb.from('steps').upsert({'user_id': uid, 'day': dkey(today()), 'steps': n}, onConflict: 'user_id,day').then((_) {
+          // 15 000 шагов могут спасти серый огонёк — обновим его.
+          if (n >= 15000 && streak?.status == 'grey') refreshStreak(force: true);
+        }, onError: (_) {});
       }
     }
   }
@@ -1098,6 +1154,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     nameC.addListener(_onName);
     bodyKg().then((v) { kg = v; if (mounted) setState(() {}); });
     Future.delayed(Duration(seconds: 5), autoCheck);
+    Future.delayed(Duration(seconds: 2), initSocial);
     if (isAndroid) {
       counter.onSteps = _onSteps;
       StepCounter.savedToday().then((v) { stepsLocal = v; if (mounted) setState(() {}); });
@@ -1212,7 +1269,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
     loaded = true;
     if (mounted) setState(() {});
-    if (dkey(day) == dkey(today())) pushWidget();
+    if (dkey(day) == dkey(today())) {
+      pushWidget();
+      refreshStreak(force: true);
+    } else {
+      refreshStreak();
+    }
   }
 
   Future<void> loadProducts() async {
@@ -1678,6 +1740,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'upd': await updatesMenu(); return;
       case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
+      case 'friends': return friends();
       case 'prod': return roomy(productsSheet);
       case 'clear': return clearDay();
       case 'out': return signOut();
@@ -1861,6 +1924,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           onRefresh: () async { await load(); await loadProducts(); },
           child: ListView(padding: EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
             Row(children: [
+              if (streak != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: streakInfo,
+                  child: Tooltip(
+                    message: 'Огонёк: дней подряд с выполненной целью',
+                    child: Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8), child: Flame(streak, textColor: onBg)),
+                  ),
+                ),
               IconButton(onPressed: () => setDay(day.subtract(Duration(days: 1))), icon: Icon(Icons.chevron_left, color: onBg), tooltip: 'Предыдущий день'),
               Expanded(
                 child: TextButton(
@@ -1882,6 +1954,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 icon: Icon(Icons.more_horiz, color: onBg),
                 onSelected: menu,
                 itemBuilder: (c) => [
+                  PopupMenuItem(value: 'friends', child: Text('Друзья')),
                   PopupMenuItem(value: 'look', child: Text('Внешний вид')),
                   PopupMenuItem(value: 'hist', child: Text('История')),
                   PopupMenuItem(value: 'prod', child: Text('Мои продукты')),

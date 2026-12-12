@@ -113,3 +113,279 @@ as $$
 $$;
 revoke all on function public.push_steps(uuid, numeric, date) from public;
 grant execute on function public.push_steps(uuid, numeric, date) to anon, authenticated;
+
+-- Обновление 1.6.0: имя и фамилия, личный ID, друзья и огонёк (серия дней).
+-- Существующие данные не меняются: только новые таблицы и функции.
+
+-- Профиль: имя, фамилия и ID из 8 цифр, по которому добавляют в друзья.
+create table if not exists public.profiles (
+  user_id uuid primary key references auth.users on delete cascade,
+  first_name text not null default '',
+  last_name text not null default '',
+  code text not null unique,
+  created_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+drop policy if exists own_profile on public.profiles;
+create policy own_profile on public.profiles for select to authenticated using (user_id = auth.uid());
+grant select on public.profiles to authenticated;
+
+-- Дружба: заявка от from_id к to_id; accepted = true, когда приняли.
+create table if not exists public.friendships (
+  id uuid primary key default gen_random_uuid(),
+  from_id uuid not null references auth.users on delete cascade,
+  to_id uuid not null references auth.users on delete cascade,
+  accepted boolean not null default false,
+  created_at timestamptz not null default now(),
+  check (from_id <> to_id)
+);
+create unique index if not exists friendships_pair on public.friendships (least(from_id, to_id), greatest(from_id, to_id));
+alter table public.friendships enable row level security;
+drop policy if exists own_friendships on public.friendships;
+create policy own_friendships on public.friendships for select to authenticated using (auth.uid() in (from_id, to_id));
+grant select on public.friendships to authenticated;
+-- Менять профили и дружбу можно только через функции ниже.
+
+-- Мой профиль (создаётся при первом входе; имя берётся из регистрации).
+create or replace function public.my_profile()
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  u uuid := auth.uid();
+  p public.profiles;
+  m jsonb;
+  c text;
+begin
+  if u is null then raise exception 'not signed in'; end if;
+  select * into p from public.profiles where user_id = u;
+  if not found then
+    select raw_user_meta_data into m from auth.users where id = u;
+    loop
+      c := (10000000 + floor(random() * 90000000))::bigint::text;
+      begin
+        insert into public.profiles (user_id, first_name, last_name, code)
+        values (u, left(trim(coalesce(m->>'first_name', '')), 40), left(trim(coalesce(m->>'last_name', '')), 40), c)
+        returning * into p;
+        exit;
+      exception when unique_violation then
+        select * into p from public.profiles where user_id = u;
+        if found then exit; end if;
+      end;
+    end loop;
+  end if;
+  return json_build_object('first_name', p.first_name, 'last_name', p.last_name, 'code', p.code);
+end;
+$$;
+
+create or replace function public.set_name(f text, l text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.my_profile();
+  update public.profiles
+  set first_name = left(trim(coalesce(f, '')), 40), last_name = left(trim(coalesce(l, '')), 40)
+  where user_id = auth.uid();
+end;
+$$;
+
+-- Заявка в друзья по ID. Ответ: sent, accepted, pending, friends, self, notfound, limit.
+create or replace function public.friend_request(c text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  u uuid := auth.uid();
+  o uuid;
+  fr public.friendships;
+begin
+  if u is null then raise exception 'not signed in'; end if;
+  perform public.my_profile();
+  select user_id into o from public.profiles where code = regexp_replace(coalesce(c, ''), '\D', '', 'g');
+  if o is null then return 'notfound'; end if;
+  if o = u then return 'self'; end if;
+  select * into fr from public.friendships
+  where least(from_id, to_id) = least(u, o) and greatest(from_id, to_id) = greatest(u, o);
+  if found then
+    if fr.accepted then return 'friends'; end if;
+    if fr.to_id = u then
+      update public.friendships set accepted = true where id = fr.id;
+      return 'accepted';
+    end if;
+    return 'pending';
+  end if;
+  if (select count(*) from public.friendships where from_id = u and not accepted) >= 50 then return 'limit'; end if;
+  insert into public.friendships (from_id, to_id) values (u, o);
+  return 'sent';
+end;
+$$;
+
+-- Принять входящую заявку.
+create or replace function public.friend_accept(other uuid)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.friendships set accepted = true where from_id = other and to_id = auth.uid();
+$$;
+
+-- Отклонить заявку, отменить свою или удалить из друзей.
+create or replace function public.friend_remove(other uuid)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.friendships
+  where (from_id = auth.uid() and to_id = other) or (from_id = other and to_id = auth.uid());
+$$;
+
+-- Огонёк пользователя u на день d (d — «сегодня» по часам телефона).
+-- День засчитан, если калории в пределах ±10% от цели, а белки, жиры и углеводы — в пределах ±20%.
+-- Пропустил день: на следующий день огонёк серый, спасти можно 15 000 шагов (не больше 2 раз в месяц).
+-- Не спас — огонёк гаснет, счёт с нуля.
+create or replace function public.streak_of(u uuid, d date)
+returns json
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  g jsonb;
+  gk numeric; gp numeric; gf numeric; gc numeric;
+  r record;
+  n int := 0;
+  pending boolean := false;
+  used int := 0;
+  mon date;
+  first_day date;
+  met boolean;
+  walked boolean;
+  met_today boolean := false;
+  walked_today boolean := false;
+  saved boolean := false;
+  status text;
+begin
+  select value into g from public.kv where user_id = u and key = 'goals';
+  gk := case when jsonb_typeof(g->'kcal') = 'number' and (g->>'kcal')::numeric > 0 then (g->>'kcal')::numeric else 2000 end;
+  gp := case when jsonb_typeof(g->'p') = 'number' then (g->>'p')::numeric else 100 end;
+  gf := case when jsonb_typeof(g->'f') = 'number' then (g->>'f')::numeric else 70 end;
+  gc := case when jsonb_typeof(g->'c') = 'number' then (g->>'c')::numeric else 250 end;
+
+  select min(day) into first_day from public.entries where user_id = u and day between d - 400 and d;
+  if first_day is null then first_day := d; end if;
+
+  for r in
+    select s.day::date as day,
+      coalesce(e.k, 0) as k, coalesce(e.p, 0) as p, coalesce(e.f, 0) as f, coalesce(e.c, 0) as c,
+      coalesce(st.steps, 0) as steps
+    from generate_series(first_day, d, interval '1 day') as s(day)
+    left join (
+      select day, sum(kcal * grams / 100) as k, sum(p * grams / 100) as p, sum(f * grams / 100) as f, sum(c * grams / 100) as c
+      from public.entries where user_id = u and day between first_day and d group by day
+    ) e on e.day = s.day::date
+    left join public.steps st on st.user_id = u and st.day = s.day::date
+    order by 1
+  loop
+    met := abs(r.k - gk) <= gk * 0.10
+      and (gp <= 0 or abs(r.p - gp) <= gp * 0.20)
+      and (gf <= 0 or abs(r.f - gf) <= gf * 0.20)
+      and (gc <= 0 or abs(r.c - gc) <= gc * 0.20);
+    walked := r.steps >= 15000;
+    if mon is distinct from date_trunc('month', r.day)::date then
+      mon := date_trunc('month', r.day)::date;
+      used := 0;
+    end if;
+    if r.day = d then
+      met_today := met;
+      walked_today := walked;
+      exit;
+    end if;
+    if pending then
+      pending := false;
+      if walked and used < 2 then
+        used := used + 1;
+        if met then n := n + 1; end if;
+      else
+        n := case when met then 1 else 0 end;
+      end if;
+    elsif met then
+      n := n + 1;
+    elsif n > 0 then
+      pending := true;
+    end if;
+  end loop;
+
+  if pending and used < 2 then
+    if walked_today then
+      saved := true;
+      used := used + 1;
+      if met_today then n := n + 1; end if;
+      status := 'lit';
+    else
+      status := 'grey';
+    end if;
+  else
+    if pending then n := 0; end if; -- спасений в этом месяце не осталось
+    if met_today then n := n + 1; end if;
+    status := case when n > 0 then 'lit' else 'none' end;
+  end if;
+
+  return json_build_object('n', n, 'status', status, 'today', met_today, 'saved', saved,
+    'rescues', greatest(0, 2 - used), 'kcal', gk, 'p', gp, 'f', gf, 'c', gc);
+end;
+$$;
+revoke all on function public.streak_of(uuid, date) from public, anon, authenticated;
+
+-- Мой огонёк.
+create or replace function public.my_streak(d date)
+returns json
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.streak_of(auth.uid(), d) where auth.uid() is not null;
+$$;
+
+-- Список друзей и заявок; у друзей — их огонёк.
+create or replace function public.friends(d date)
+returns json
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(json_agg(json_build_object(
+      'id', p.user_id, 'first_name', p.first_name, 'last_name', p.last_name, 'code', p.code,
+      'state', case when f.accepted then 'friend' when f.to_id = auth.uid() then 'incoming' else 'outgoing' end,
+      'streak', case when f.accepted then public.streak_of(p.user_id, d) end)
+    order by f.accepted, (f.to_id = auth.uid()) desc, p.first_name, p.last_name), '[]'::json)
+  from public.friendships f
+  join public.profiles p on p.user_id = case when f.from_id = auth.uid() then f.to_id else f.from_id end
+  where auth.uid() is not null and auth.uid() in (f.from_id, f.to_id);
+$$;
+
+revoke all on function public.my_profile() from public, anon;
+revoke all on function public.set_name(text, text) from public, anon;
+revoke all on function public.friend_request(text) from public, anon;
+revoke all on function public.friend_accept(uuid) from public, anon;
+revoke all on function public.friend_remove(uuid) from public, anon;
+revoke all on function public.my_streak(date) from public, anon;
+revoke all on function public.friends(date) from public, anon;
+grant execute on function public.my_profile() to authenticated;
+grant execute on function public.set_name(text, text) to authenticated;
+grant execute on function public.friend_request(text) to authenticated;
+grant execute on function public.friend_accept(uuid) to authenticated;
+grant execute on function public.friend_remove(uuid) to authenticated;
+grant execute on function public.my_streak(date) to authenticated;
+grant execute on function public.friends(date) to authenticated;
