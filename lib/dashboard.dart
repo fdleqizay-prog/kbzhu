@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'fall.dart';
@@ -24,6 +25,47 @@ class Kv {
   }
 }
 
+/// Переход в развёрнутую версию: она выезжает слева (как будто страницу потянули вправо).
+Route<void> dashRoute(Widget page) => PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 250),
+      pageBuilder: (_, __, ___) => page,
+      transitionsBuilder: (_, a, __, child) => SlideTransition(
+        position: Tween(begin: const Offset(-1, 0), end: Offset.zero)
+            .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic)),
+        child: child,
+      ),
+    );
+
+/// Ловит свайп пальцем влево/вправо (мышь не реагирует).
+class SwipeArea extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onRight, onLeft;
+  const SwipeArea({super.key, required this.child, this.onRight, this.onLeft});
+  @override
+  State<SwipeArea> createState() => _SwipeAreaState();
+}
+
+class _SwipeAreaState extends State<SwipeArea> {
+  double dx = 0;
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        supportedDevices: const {PointerDeviceKind.touch},
+        onHorizontalDragStart: (_) => dx = 0,
+        onHorizontalDragUpdate: (d) => dx += d.delta.dx,
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if ((dx > 70 && v >= 0) || v > 700) {
+            widget.onRight?.call();
+          } else if ((dx < -70 && v <= 0) || v < -700) {
+            widget.onLeft?.call();
+          }
+        },
+        child: widget.child,
+      );
+}
+
 const _wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 /// Экран развёрнутой версии для телефона (и узких окон).
@@ -44,7 +86,9 @@ class DashboardPage extends StatelessWidget {
               if (l.skin.pattern != null) Positioned.fill(child: CustomPaint(painter: PatternPainter(l.skin.pattern!))),
               if (l.fall != 0) Positioned.fill(child: FallLayer(key: ValueKey('d${l.fall}'), kind: l.fall)),
               SafeArea(
-                child: Column(children: [
+                child: SwipeArea(
+                 onLeft: () => Navigator.maybePop(context),
+                 child: Column(children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 6, 16, 0),
                     child: Row(children: [
@@ -57,7 +101,8 @@ class DashboardPage extends StatelessWidget {
                     ]),
                   ),
                   Expanded(child: DashboardPanels(steps: steps, kg: kg)),
-                ]),
+                 ]),
+                ),
               ),
             ]),
           ),
@@ -75,7 +120,7 @@ class DashboardPanels extends StatefulWidget {
 }
 
 class _DashState extends State<DashboardPanels> {
-  Map<String, dynamic> goals = {'kcal': 2000, 'p': 100, 'f': 70, 'c': 250, 'water': 8};
+  Map<String, dynamic> goals = {'kcal': 2000, 'p': 100, 'f': 70, 'c': 250, 'water': 8, 'glass': 250};
   List<double> weekKcal = List.filled(7, 0);
   List<double> todayT = [0, 0, 0, 0]; // б, ж, у, ккал
   int water = 0;
@@ -315,6 +360,7 @@ class _DashState extends State<DashboardPanels> {
 
   Widget waterPanel() {
     final goal = _n(goals['water']).round();
+    final glassMl = _n(goals['glass']) > 0 ? _n(goals['glass']) : 250.0;
     return panel('Вода', Icons.water_drop_outlined,
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 4, runSpacing: 4, children: [
@@ -323,7 +369,7 @@ class _DashState extends State<DashboardPanels> {
           ]),
           const SizedBox(height: 10),
           Row(children: [
-            Expanded(child: Text('$water из $goal стаканов · ${water * 250} мл', style: const TextStyle(fontSize: 14))),
+            Expanded(child: Text('$water из $goal стаканов · ${fk(water * glassMl)} мл\nстакан ${fk(glassMl)} мл', style: const TextStyle(fontSize: 14))),
             IconButton.outlined(
               tooltip: 'Убрать стакан',
               onPressed: water <= 0 ? null : () { setState(() => water--); save('water:$todayKey', water); },
@@ -336,7 +382,19 @@ class _DashState extends State<DashboardPanels> {
               icon: const Icon(Icons.add),
             ),
           ]),
-        ]));
+        ]),
+        action: IconButton(
+          tooltip: 'Объём стакана',
+          icon: Icon(Icons.edit_outlined, size: 18, color: mute),
+          onPressed: () async {
+            final r = await numbersDialog('Объём стакана', [('glass', 'Один стакан, мл', glassMl)],
+                hint: 'Сколько миллилитров добавляет одно нажатие «+». Например 200, 250, 330 или 500.');
+            final v = r?['glass'];
+            if (v == null || !v.isFinite || v < 10 || v > 3000) return;
+            setState(() => goals['glass'] = v);
+            save('goals', goals);
+          },
+        ));
   }
 
   Widget stepsPanel() {

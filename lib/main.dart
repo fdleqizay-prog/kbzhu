@@ -383,12 +383,48 @@ Future<void> setAutostart(bool on) async {
   }
 }
 
+// ---------- сброс пароля ----------
+/// true — человек пришёл по ссылке из письма: вместо приложения показываем экран нового пароля.
+final recovering = ValueNotifier<bool>(false);
+String? linkError;
+
+/// Адрес веб-версии: туда ведёт ссылка из письма для сброса пароля.
+String get webAppUrl {
+  final p = appRepo.split('/');
+  return p.length == 2 ? 'https://${p[0]}.github.io/${p[1]}/app/' : 'https://fdleqizay-prog.github.io/kbzhu/app/';
+}
+
+/// Ошибки входа по-русски.
+String authRu(String m) {
+  final s = m.toLowerCase();
+  if (s.contains('invalid login')) return 'Неверная почта или пароль.';
+  if (s.contains('already registered') || s.contains('already been registered')) return 'Эта почта уже зарегистрирована — войдите.';
+  if (s.contains('rate limit') || s.contains('security purposes')) return 'Слишком много попыток, подождите немного и попробуйте снова.';
+  if (s.contains('not authorized')) return 'Сервер пока не может отправить письмо на эту почту (в Supabase не настроена своя почта для писем).';
+  if (s.contains('different from the old')) return 'Новый пароль совпадает со старым — придумайте другой.';
+  if (s.contains('email not confirmed')) return 'Почта не подтверждена.';
+  if (s.contains('password')) return 'Пароль слишком простой: минимум 6 символов.';
+  return m;
+}
+
 // ---------- app ----------
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadLook();
   if (isWin) await setupWindow();
-  if (supaUrl.isNotEmpty) await Supabase.initialize(url: supaUrl, anonKey: supaKey);
+  if (kIsWeb) {
+    // Пришли по ссылке «сбросить пароль» из письма?
+    final u = '${Uri.base.fragment}&${Uri.base.query}';
+    if (u.contains('type=recovery')) recovering.value = true;
+    if (u.contains('error_code=')) linkError = 'Ссылка из письма устарела или уже использована. Запросите новую: «Забыли пароль?».';
+  }
+  if (supaUrl.isNotEmpty) {
+    // Обычный (не PKCE) вход по ссылкам: ссылку из письма можно открыть на любом устройстве.
+    await Supabase.initialize(url: supaUrl, anonKey: supaKey, authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.implicit));
+    sb.auth.onAuthStateChange.listen((s) {
+      if (s.event == AuthChangeEvent.passwordRecovery) recovering.value = true;
+    }, onError: (_) {});
+  }
   runApp(App());
 }
 
@@ -505,7 +541,10 @@ class Shell extends StatelessWidget {
                         child: Text('Приложение собрано без настроек Supabase. Добавьте секреты в GitHub и соберите заново.', textAlign: TextAlign.center)))
                     : StreamBuilder<AuthState>(
                         stream: sb.auth.onAuthStateChange,
-                        builder: (c, s) => sb.auth.currentSession == null ? AuthScreen() : Home(),
+                        builder: (c, s) => ValueListenableBuilder<bool>(
+                          valueListenable: recovering,
+                          builder: (c, rec, _) => sb.auth.currentSession == null ? AuthScreen() : (rec ? NewPasswordScreen() : Home()),
+                        ),
                       ),
               ),
             ]),
@@ -556,22 +595,33 @@ class AuthScreen extends StatefulWidget {
 class _AuthState extends State<AuthScreen> {
   final email = TextEditingController(), pass = TextEditingController();
   bool signUp = false, busy = false;
-  String? err;
+  String? err, info;
 
   @override
   void initState() {
     super.initState();
     if (isWin && widgetMode.value) setWidgetMode(false);
+    err = linkError;
+    linkError = null;
   }
 
-  String ru(String m) {
-    final s = m.toLowerCase();
-    if (s.contains('invalid login')) return 'Неверная почта или пароль.';
-    if (s.contains('already registered') || s.contains('already been registered')) return 'Эта почта уже зарегистрирована — войдите.';
-    if (s.contains('password')) return 'Пароль слишком простой: минимум 6 символов.';
-    if (s.contains('email not confirmed')) return 'Почта не подтверждена.';
-    if (s.contains('rate limit')) return 'Слишком много попыток, подождите немного.';
-    return m;
+  String ru(String m) => authRu(m);
+
+  /// «Забыли пароль?»: письмо со ссылкой; ссылка открывает веб-версию, там задаётся новый пароль.
+  Future<void> forgot() async {
+    final e = email.text.trim();
+    if (!e.contains('@')) return setState(() { info = null; err = 'Впишите почту в поле выше и снова нажмите «Забыли пароль?».'; });
+    setState(() { busy = true; err = null; info = null; });
+    try {
+      await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
+      info = 'Если такой аккаунт есть, на $e придёт письмо со ссылкой. Откройте её — в браузере откроется приложение, '
+          'там задайте новый пароль. Потом входите с ним на любом устройстве. Письма нет — проверьте «Спам».';
+    } on AuthException catch (x) {
+      err = ru(x.message);
+    } catch (_) {
+      err = 'Нет связи с сервером. Проверьте интернет.';
+    }
+    if (mounted) setState(() => busy = false);
   }
 
   Future<void> go() async {
@@ -583,6 +633,9 @@ class _AuthState extends State<AuthScreen> {
       if (signUp) {
         final r = await sb.auth.signUp(email: e, password: p);
         if (r.session == null) err = 'Аккаунт создан. Подтвердите почту по ссылке из письма, затем войдите.';
+      } else if (recovering.value) {
+        recovering.value = false;
+        await sb.auth.signInWithPassword(email: e, password: p);
       } else {
         await sb.auth.signInWithPassword(email: e, password: p);
       }
@@ -613,11 +666,78 @@ class _AuthState extends State<AuthScreen> {
                 SizedBox(height: 12),
                 TextField(controller: pass, obscureText: true, decoration: deco('Пароль', icon: Icons.lock_outline), onSubmitted: (_) => go()),
                 if (err != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(err!, style: TextStyle(color: skin.err))),
+                if (info != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(info!)),
                 SizedBox(height: 16),
                 BigButton(label: signUp ? 'Создать аккаунт' : 'Войти', busy: busy, onTap: go),
+                if (!signUp)
+                  TextButton(
+                    onPressed: busy ? null : forgot,
+                    child: Text('Забыли пароль?', style: TextStyle(color: mute)),
+                  ),
                 TextButton(
-                  onPressed: () => setState(() { signUp = !signUp; err = null; }),
+                  onPressed: () => setState(() { signUp = !signUp; err = null; info = null; }),
                   child: Text(signUp ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться', style: TextStyle(color: mute)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Экран «Новый пароль» — открывается, когда пришли по ссылке из письма.
+class NewPasswordScreen extends StatefulWidget {
+  NewPasswordScreen({super.key});
+  @override
+  State<NewPasswordScreen> createState() => _NewPassState();
+}
+
+class _NewPassState extends State<NewPasswordScreen> {
+  final pass = TextEditingController(), pass2 = TextEditingController();
+  bool busy = false;
+  String? err;
+
+  Future<void> save() async {
+    final p = pass.text;
+    if (p.length < 6) return setState(() => err = 'Пароль — минимум 6 символов.');
+    if (p != pass2.text) return setState(() => err = 'Пароли не совпадают.');
+    setState(() { busy = true; err = null; });
+    try {
+      await sb.auth.updateUser(UserAttributes(password: p));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Пароль изменён. Входите с ним на всех устройствах.')));
+      recovering.value = false;
+      return;
+    } on AuthException catch (x) {
+      err = authRu(x.message);
+    } catch (_) {
+      err = 'Нет связи с сервером. Проверьте интернет.';
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 400),
+            child: glass(
+              r: 34, p: EdgeInsets.all(20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Новый пароль', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w600)),
+                SizedBox(height: 4),
+                Text('Придумайте новый пароль для ${sb.auth.currentUser?.email ?? 'аккаунта'}.', style: TextStyle(color: mute)),
+                SizedBox(height: 18),
+                TextField(controller: pass, obscureText: true, decoration: deco('Новый пароль', icon: Icons.lock_outline), textInputAction: TextInputAction.next),
+                SizedBox(height: 12),
+                TextField(controller: pass2, obscureText: true, decoration: deco('Повторите пароль', icon: Icons.lock_outline), onSubmitted: (_) => save()),
+                if (err != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(err!, style: TextStyle(color: skin.err))),
+                SizedBox(height: 16),
+                BigButton(label: 'Сохранить пароль', busy: busy, onTap: save),
+                TextButton(
+                  onPressed: busy ? null : () => recovering.value = false,
+                  child: Text('Пропустить', style: TextStyle(color: mute)),
                 ),
               ]),
             ),
@@ -688,6 +808,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String? stepsErr;
   int _sentSteps = -1;
   DateTime _sentAt = DateTime(2000);
+
+  /// Открыть развёрнутую версию (кнопкой или свайпом вправо), с анимацией.
+  void openDash() => Navigator.push(context, dashRoute(DashboardPage(steps: stepsShown, kg: kg)));
 
   int? get stepsShown {
     if (isAndroid && dkey(day) == dkey(today()) && (stepsLocal != null || stepsDay != null)) {
@@ -1673,7 +1796,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 IconButton(
                   tooltip: 'Развёрнутая версия',
                   icon: Icon(Icons.dashboard_customize_outlined, color: onBg),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DashboardPage(steps: stepsShown, kg: kg))),
+                  onPressed: openDash,
                 ),
               PopupMenuButton<String>(
                 icon: Icon(Icons.more_horiz, color: onBg),
@@ -1730,7 +1853,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (!wide) return normal;
+    // На телефоне: свайп вправо — развёрнутая версия.
+    if (!wide) return SwipeArea(onRight: openDash, child: normal);
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(width: 440, child: normal),
       Expanded(child: DashboardPanels(key: ValueKey('dash${dkey(day)}'), steps: stepsShown, kg: kg)),
