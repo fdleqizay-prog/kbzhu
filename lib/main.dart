@@ -401,7 +401,15 @@ String authRu(String m) {
   if (s.contains('invalid login')) return 'Неверная почта или пароль.';
   if (s.contains('token') || s.contains('otp')) return 'Код неверный или устарел. Проверьте цифры или нажмите «Отправить код ещё раз».';
   if (s.contains('already registered') || s.contains('already been registered')) return 'Эта почта уже зарегистрирована — войдите.';
-  if (s.contains('rate limit') || s.contains('security purposes')) return 'Слишком много попыток, подождите немного и попробуйте снова.';
+  if (s.contains('security purposes')) {
+    final sec = RegExp(r'(\d+)\s*second').firstMatch(s)?.group(1);
+    return 'Письмо с кодом уже отправлено — проверьте почту и «Спам». Новое можно запросить через ${sec ?? '60'} сек.';
+  }
+  if (s.contains('email rate limit') || s.contains('over_email_send_rate_limit')) {
+    return 'Сервер отправил слишком много писем за последний час. Подождите час и попробуйте снова.';
+  }
+  if (s.contains('error sending') || s.contains('smtp')) return 'Сервер не смог отправить письмо. Похоже, в Supabase неверно настроена почта (SMTP).';
+  if (s.contains('rate limit')) return 'Слишком много попыток подряд. Подождите 5–10 минут и попробуйте снова.';
   if (s.contains('not authorized')) return 'Сервер пока не может отправить письмо на эту почту (в Supabase не настроена своя почта для писем).';
   if (s.contains('different from the old')) return 'Новый пароль совпадает со старым — придумайте другой.';
   if (s.contains('email not confirmed')) return 'Почта не подтверждена.';
@@ -601,6 +609,25 @@ class _AuthState extends State<AuthScreen> {
   String? err, info;
   /// Ждём код из письма: 'signup' — подтверждение регистрации, 'recovery' — сброс пароля.
   String? codeFor;
+  /// Сколько секунд ждать до повторной отправки кода.
+  int wait = 0;
+  Timer? tick;
+
+  void startWait() {
+    tick?.cancel();
+    wait = 60;
+    tick = Timer.periodic(Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => wait--);
+      if (wait <= 0) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    tick?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -625,9 +652,10 @@ class _AuthState extends State<AuthScreen> {
     if (mounted) setState(() => busy = false);
   }
 
-  void askCode(String kind, String e) {
+  void askCode(String kind, String e, {bool sent = true}) {
     codeFor = kind;
     code.clear();
+    if (sent) startWait();
     info = kind == 'signup'
         ? 'Мы отправили код на $e. Введите его, чтобы подтвердить почту. Письма нет — проверьте «Спам».'
         : 'Если такой аккаунт есть, на $e придёт письмо с кодом. Введите его, затем задайте новый пароль. Письма нет — проверьте «Спам».';
@@ -638,8 +666,14 @@ class _AuthState extends State<AuthScreen> {
     final e = email.text.trim();
     if (!e.contains('@')) return setState(() { info = null; err = 'Впишите почту в поле выше и снова нажмите «Забыли пароль?».'; });
     await run(() async {
-      await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
-      askCode('recovery', e);
+      try {
+        await sb.auth.resetPasswordForEmail(e, redirectTo: webAppUrl);
+        askCode('recovery', e);
+      } on AuthException catch (x) {
+        // Письмо уже уходило недавно — всё равно открываем окно для кода.
+        if (x.message.toLowerCase().contains('security purposes')) askCode('recovery', e, sent: false);
+        rethrow;
+      }
     });
   }
 
@@ -655,6 +689,7 @@ class _AuthState extends State<AuthScreen> {
       }
       askCode(kind ?? 'recovery', e);
     });
+    if (err != null && err!.contains('уже отправлено') && wait <= 0) startWait();
   }
 
   /// Проверить код. После кода сброса откроется экран «Новый пароль».
@@ -687,8 +722,14 @@ class _AuthState extends State<AuthScreen> {
     if (signUp && (fn.isEmpty || ln.isEmpty)) return setState(() => err = 'Впишите имя и фамилию.');
     await run(() async {
       if (signUp) {
-        final r = await sb.auth.signUp(email: e, password: p, data: {'first_name': fn, 'last_name': ln});
-        if (r.session == null) askCode('signup', e);
+        try {
+          final r = await sb.auth.signUp(email: e, password: p, data: {'first_name': fn, 'last_name': ln});
+          if (r.session == null) askCode('signup', e);
+        } on AuthException catch (x) {
+          // Письмо уже уходило недавно — всё равно открываем окно для кода.
+          if (x.message.toLowerCase().contains('security purposes')) askCode('signup', e, sent: false);
+          rethrow;
+        }
       } else {
         recovering.value = false;
         try {
@@ -696,6 +737,8 @@ class _AuthState extends State<AuthScreen> {
         } on AuthException catch (x) {
           // Почта ещё не подтверждена — шлём код заново и просим ввести его.
           if (!x.message.toLowerCase().contains('email not confirmed')) rethrow;
+          // Открываем окно для кода, даже если новое письмо сейчас отправить нельзя.
+          askCode('signup', e, sent: false);
           await sb.auth.resend(type: OtpType.signup, email: e);
           askCode('signup', e);
         }
@@ -722,8 +765,8 @@ class _AuthState extends State<AuthScreen> {
         SizedBox(height: 16),
         BigButton(label: codeFor == 'signup' ? 'Подтвердить' : 'Дальше', busy: busy, onTap: verify),
         TextButton(
-          onPressed: busy ? null : resend,
-          child: Text('Отправить код ещё раз', style: TextStyle(color: mute)),
+          onPressed: busy || wait > 0 ? null : resend,
+          child: Text(wait > 0 ? 'Отправить код ещё раз (через $wait с)' : 'Отправить код ещё раз', style: TextStyle(color: mute)),
         ),
         TextButton(
           onPressed: busy ? null : () => setState(() { codeFor = null; err = null; info = null; }),
@@ -1944,6 +1987,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(onPressed: () => setDay(day.add(Duration(days: 1))), icon: Icon(Icons.chevron_right, color: onBg), tooltip: 'Следующий день'),
+              IconButton(
+                tooltip: 'Друзья',
+                icon: Icon(Icons.people_alt_outlined, color: onBg),
+                onPressed: friends,
+              ),
               if (!wide)
                 IconButton(
                   tooltip: 'Развёрнутая версия',
