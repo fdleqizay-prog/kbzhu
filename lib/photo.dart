@@ -1,5 +1,5 @@
 // Распознавание еды по фото (GigaChat через функцию Supabase food-photo).
-// Пока доступно только аккаунтам из photoEmails — то же правило проверяет и сервер.
+// Это функция Pro (pro.dart). Сервер дополнительно проверяет адрес по своему списку ALLOWED.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -9,10 +9,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'look.dart';
 import 'main.dart';
+import 'pro.dart';
 
-const photoEmails = ['fdleqizay@gmail.com'];
-
-bool get photoAllowed => photoEmails.contains((sb.auth.currentUser?.email ?? '').toLowerCase());
+bool get photoAllowed => isPro;
 
 class PhotoItem {
   String name;

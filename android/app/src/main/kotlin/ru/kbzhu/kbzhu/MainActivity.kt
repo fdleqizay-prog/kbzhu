@@ -53,6 +53,20 @@ class MainActivity : FlutterActivity() {
                         result.error("install", e.message, null)
                     }
                 }
+                "shareFile" -> {
+                    try {
+                        val f = File(call.argument<String>("path")!!)
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+                        val send = Intent(Intent.ACTION_SEND)
+                            .setType(call.argument<String>("mime") ?: "*/*")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(Intent.createChooser(send, f.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("share", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

@@ -20,6 +20,7 @@ import 'fall.dart';
 import 'foods.dart';
 import 'patterns.dart';
 import 'photo.dart';
+import 'pro.dart';
 import 'look.dart';
 import 'scan.dart';
 import 'social.dart';
@@ -1207,6 +1208,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    refreshPro().then((_) { if (mounted) setState(() {}); });
     load();
     loadProducts();
     setupWidget();
@@ -1816,6 +1818,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'upd': await updatesMenu(); return;
       case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
+      case 'pro': return roomy(() => showProScreen(context));
+      case 'stats': return roomy(() => showStats(context));
+      case 'export':
+        {
+          final m = await exportDiary(context);
+          if (m != null) snack(m);
+        }
       case 'friends': return friends();
       case 'prod': return roomy(productsSheet);
       case 'clear': return clearDay();
@@ -2037,9 +2046,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 icon: Icon(Icons.more_horiz, color: onBg),
                 onSelected: menu,
                 itemBuilder: (c) => [
+                  PopupMenuItem(value: 'pro', child: Row(children: [Text('КБЖУfidle '), ProBadge()])),
                   PopupMenuItem(value: 'friends', child: Text('Друзья')),
                   PopupMenuItem(value: 'look', child: Text('Внешний вид')),
                   PopupMenuItem(value: 'hist', child: Text('История')),
+                  PopupMenuItem(value: 'stats', child: Text(isPro ? 'Статистика' : 'Статистика 🔒')),
+                  PopupMenuItem(value: 'export', child: Text(isPro ? 'Выгрузить в Excel' : 'Выгрузить в Excel 🔒')),
                   PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
                   if (entries.isNotEmpty) PopupMenuItem(value: 'clear', child: Text('Очистить день')),
                   if (isWin) PopupMenuItem(value: 'widget', child: Text('Режим виджета')),

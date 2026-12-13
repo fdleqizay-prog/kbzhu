@@ -389,3 +389,31 @@ grant execute on function public.friend_accept(uuid) to authenticated;
 grant execute on function public.friend_remove(uuid) to authenticated;
 grant execute on function public.my_streak(date) to authenticated;
 grant execute on function public.friends(date) to authenticated;
+
+-- Обновление 1.8.0: подписка Pro. Пока необязательно: приложение включает Pro по списку адресов,
+-- а эту таблицу начнёт заполнять сервер оплаты (ЮKassa), когда его подключим.
+-- Записывать в таблицу может только сервер; пользователь видит только свою подписку.
+create table if not exists public.subscriptions (
+  user_id uuid primary key references auth.users on delete cascade,
+  plan text not null default 'manual',          -- month, year или manual (выдано вручную)
+  status text not null default 'active',        -- trial, active, past_due, canceled
+  paid_until timestamptz not null,              -- до какого момента включён Pro
+  payment_method_id text,                       -- сохранённая карта в ЮKassa (номера карт не храним)
+  auto_renew boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.subscriptions enable row level security;
+drop policy if exists "own subscription" on public.subscriptions;
+create policy "own subscription" on public.subscriptions for select using (auth.uid() = user_id);
+
+-- Есть ли Pro у того, кто спрашивает.
+create or replace function public.is_pro()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from subscriptions where user_id = auth.uid() and paid_until > now() and status <> 'canceled');
+$$;
+grant execute on function public.is_pro() to authenticated;
+
+-- Выдать Pro вручную (выполнять в SQL Editor), например на год:
+-- insert into public.subscriptions (user_id, paid_until)
+-- select id, now() + interval '1 year' from auth.users where email = 'адрес@почта.ру'
+-- on conflict (user_id) do update set paid_until = excluded.paid_until, status = 'active';
