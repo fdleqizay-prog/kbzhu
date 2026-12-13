@@ -19,6 +19,7 @@ import 'dashboard.dart';
 import 'fall.dart';
 import 'foods.dart';
 import 'patterns.dart';
+import 'photo.dart';
 import 'look.dart';
 import 'scan.dart';
 import 'social.dart';
@@ -1450,6 +1451,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  // Еда по фото: распознаём, пользователь проверяет граммы, добавляем всё разом.
+  Future<void> photo() async {
+    final items = await recognizeFood(context);
+    if (items == null || items.isEmpty || !mounted) return;
+    try {
+      await sb.from('entries').insert([
+        for (final it in items)
+          {'day': dkey(day), 'name': it.name, 'grams': it.grams, 'p': it.v.p, 'f': it.v.f, 'c': it.v.c, 'kcal': it.v.k, 'source': 'Фото (GigaChat)'},
+      ]);
+    } catch (_) {
+      snack('Не удалось сохранить. Проверьте интернет.');
+    }
+    await load();
+  }
+
   Future<void> manual(String name, double g, String note) async {
     final out = await showEntryDialog(EntryDialog(title: 'Ввести вручную', note: note, name: name, grams: g));
     if (out != null) await saveNew(out, 'Ручной ввод');
@@ -1897,6 +1913,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     decoration: deco('Продукт', icon: Icons.search,
                         suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                           IconButton(tooltip: 'Мои продукты', onPressed: () => roomy(productsSheet), icon: Icon(Icons.bookmarks_outlined, color: mute)),
+                          if (photoAllowed)
+                            IconButton(tooltip: 'Еда по фото', onPressed: photo, icon: Icon(Icons.photo_camera_outlined, color: mute)),
                           if (isAndroid || kIsWeb)
                             IconButton(tooltip: 'Сканировать штрихкод', onPressed: scan, icon: Icon(Icons.qr_code_scanner, color: mute)),
                           SizedBox(width: 4),
