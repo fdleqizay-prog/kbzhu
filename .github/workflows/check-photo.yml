@@ -1,0 +1,21 @@
+name: Проверка функции фото
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Есть ли функция food-photo в Supabase
+        env:
+          SB_URL_RAW: ${{ secrets.SUPABASE_URL }}
+          SB_KEY_RAW: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          SB_URL=$(printf '%s' "$SB_URL_RAW" | grep -oE 'https://[^[:space:]"]+' | head -1 | sed 's:/*$::')
+          SB_KEY=$(printf '%s' "$SB_KEY_RAW" | grep -oE '(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]+)' | head -1)
+          for name in food-photo hello-world; do
+            echo "=== $name ==="
+            curl -s -m 60 -X POST "$SB_URL/functions/v1/$name" -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" -H 'Content-Type: application/json' -d '{}' -w '\nHTTP %{http_code}\n' | head -c 600
+            echo
+          done
