@@ -73,7 +73,15 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
   String? err;
   List<PhotoItem>? items;
   try {
-    final r = await sb.functions.invoke('food-photo', body: {'image': base64Encode(bytes), 'mime': mime});
+    final body = {'image': base64Encode(bytes), 'mime': mime};
+    FunctionResponse r;
+    try {
+      r = await sb.functions.invoke('food-photo', body: body);
+    } on FunctionException catch (e) {
+      // В панели Supabase функцию иногда создают с адресом food_photo — пробуем и его.
+      if (e.status != 404) rethrow;
+      r = await sb.functions.invoke('food_photo', body: body);
+    }
     final data = r.data is String ? jsonDecode(r.data as String) : r.data;
     final list = (data is Map ? data['items'] : null) as List?;
     if (list == null) {
