@@ -613,9 +613,9 @@ class _AuthState extends State<AuthScreen> {
   int wait = 0;
   Timer? tick;
 
-  void startWait() {
+  void startWait([int sec = 60]) {
     tick?.cancel();
-    wait = 60;
+    wait = sec;
     tick = Timer.periodic(Duration(seconds: 1), (t) {
       if (!mounted) return t.cancel();
       setState(() => wait--);
@@ -646,6 +646,12 @@ class _AuthState extends State<AuthScreen> {
       await f();
     } on AuthException catch (x) {
       err = ru(x.message);
+      // Сервер просит подождать (код 429) — показываем отсчёт до нового кода.
+      final m = x.message.toLowerCase();
+      if (x.statusCode == '429' || m.contains('security purposes') || m.contains('rate limit')) {
+        final sec = int.tryParse(RegExp(r'(\d+)\s*second').firstMatch(m)?.group(1) ?? '') ?? 60;
+        if (sec > wait) startWait(sec);
+      }
     } catch (_) {
       err = 'Нет связи с сервером. Проверьте интернет.';
     }
@@ -689,7 +695,6 @@ class _AuthState extends State<AuthScreen> {
       }
       askCode(kind ?? 'recovery', e);
     });
-    if (err != null && err!.contains('уже отправлено') && wait <= 0) startWait();
   }
 
   /// Проверить код. После кода сброса откроется экран «Новый пароль».
@@ -762,6 +767,18 @@ class _AuthState extends State<AuthScreen> {
         ),
         if (err != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(err!, style: TextStyle(color: skin.err))),
         if (info != null) Padding(padding: EdgeInsets.only(top: 12), child: Text(info!)),
+        if (wait > 0)
+          Container(
+            margin: EdgeInsets.only(top: 12),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: mute.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(14)),
+            child: Row(children: [
+              Icon(Icons.hourglass_top, size: 20),
+              SizedBox(width: 10),
+              Expanded(child: Text('Новый код можно запросить через $wait сек. Подождите, пожалуйста.',
+                  style: TextStyle(fontWeight: FontWeight.w600))),
+            ]),
+          ),
         SizedBox(height: 16),
         BigButton(label: codeFor == 'signup' ? 'Подтвердить' : 'Дальше', busy: busy, onTap: verify),
         TextButton(
