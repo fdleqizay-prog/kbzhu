@@ -1,0 +1,32 @@
+name: Проверка YouTube
+
+# Только проверяет подключение к YouTube: читает название канала. Ничего не загружает.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Проверить подключение
+        env:
+          CID: ${{ secrets.YT_CLIENT_ID }}
+          CSEC: ${{ secrets.YT_CLIENT_SECRET }}
+          RTOK: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          set -e
+          for v in CID CSEC RTOK; do [ -n "${!v}" ] || { echo "::error::Секрет $v пустой"; exit 1; }; done
+          RESP=$(curl -s https://oauth2.googleapis.com/token \
+            --data-urlencode "client_id=$(printf '%s' "$CID" | tr -d '[:space:]')" \
+            --data-urlencode "client_secret=$(printf '%s' "$CSEC" | tr -d '[:space:]')" \
+            --data-urlencode "refresh_token=$(printf '%s' "$RTOK" | tr -d '[:space:]')" \
+            --data-urlencode "grant_type=refresh_token")
+          AT=$(printf '%s' "$RESP" | jq -r '.access_token // empty')
+          if [ -z "$AT" ]; then echo "::error::Google не выдал доступ: $(printf '%s' "$RESP" | jq -c '{error,error_description}')"; exit 1; fi
+          echo "::add-mask::$AT"
+          echo "Разрешения: $(printf '%s' "$RESP" | jq -r .scope)"
+          curl -s -H "Authorization: Bearer $AT" "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true" \
+            | jq '{error: .error.message, channels: [.items[]? | {title: .snippet.title, id: .id, subscribers: .statistics.subscriberCount, videos: .statistics.videoCount}]}'
