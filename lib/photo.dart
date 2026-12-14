@@ -71,6 +71,7 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
 
   String? err;
   List<PhotoItem>? items;
+  int? left;
   try {
     final body = {'image': base64Encode(bytes), 'mime': mime};
     FunctionResponse r;
@@ -83,6 +84,7 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
     }
     final data = r.data is String ? jsonDecode(r.data as String) : r.data;
     final list = (data is Map ? data['items'] : null) as List?;
+    if (data is Map && data['left'] is num) left = (data['left'] as num).toInt();
     if (list == null) {
       err = 'Сервер ответил непонятно. Попробуйте ещё раз.';
     } else {
@@ -109,7 +111,7 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
     _say(context, 'Не нашёл еду на фото. Попробуйте снять поближе и при хорошем свете.');
     return null;
   }
-  return showDialog<List<PhotoItem>>(context: context, builder: (_) => PhotoReviewDialog(items: items!));
+  return showDialog<List<PhotoItem>>(context: context, builder: (_) => PhotoReviewDialog(items: items!, left: left));
 }
 
 void _say(BuildContext context, String m) => showDialog(
@@ -126,7 +128,8 @@ void _say(BuildContext context, String m) => showDialog(
 // Экран проверки: что нашлось на фото, граммы можно поправить, лишнее — снять галочку.
 class PhotoReviewDialog extends StatefulWidget {
   final List<PhotoItem> items;
-  const PhotoReviewDialog({super.key, required this.items});
+  final int? left; // сколько фото осталось сегодня
+  const PhotoReviewDialog({super.key, required this.items, this.left});
   @override
   State<PhotoReviewDialog> createState() => _PhotoReviewState();
 }
@@ -177,6 +180,11 @@ class _PhotoReviewState extends State<PhotoReviewDialog> {
             for (var i = 0; i < widget.items.length; i++) _row(i),
             Divider(),
             Text('Итого: ${fk(k)} ккал · Б ${f1(p)} · Ж ${f1(f)} · У ${f1(c)}', style: TextStyle(fontWeight: FontWeight.w600)),
+            if (widget.left != null)
+              Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Фото на сегодня осталось: ${widget.left} из 10', style: TextStyle(color: mute, fontSize: 12)),
+              ),
           ]),
         ),
       ),

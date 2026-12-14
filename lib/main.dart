@@ -21,6 +21,7 @@ import 'foods.dart';
 import 'patterns.dart';
 import 'photo.dart';
 import 'pro.dart';
+import 'admin.dart';
 import 'look.dart';
 import 'scan.dart';
 import 'social.dart';
@@ -1819,6 +1820,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       case 'look': await showDialog(context: context, builder: (_) => LookDialog()); return;
       case 'hist': return history();
       case 'pro': return roomy(() => showProScreen(context));
+      case 'admin': return roomy(() => showAdmin(context));
       case 'stats': return roomy(() => showStats(context));
       case 'export':
         {
@@ -2047,6 +2049,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 onSelected: menu,
                 itemBuilder: (c) => [
                   PopupMenuItem(value: 'pro', child: Row(children: [Text('КБЖУfidle '), ProBadge()])),
+                  if (isAdmin) PopupMenuItem(value: 'admin', child: Text('Админ: выдать Pro')),
                   PopupMenuItem(value: 'friends', child: Text('Друзья')),
                   PopupMenuItem(value: 'look', child: Text('Внешний вид')),
                   PopupMenuItem(value: 'hist', child: Text('История')),

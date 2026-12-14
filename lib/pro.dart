@@ -1,7 +1,6 @@
 // КБЖУfidle Pro: кто получает Pro, экран «Что даёт Pro», статистика за период и выгрузка дневника.
-// Оплаты пока нет: Pro включён только аккаунтам из proEmails.
-// Когда подключим ЮKassa, сервер начнёт отвечать на is_pro() (supabase/update_1.8.0.sql) —
-// приложение уже спрашивает его и включает Pro, если сервер сказал «да».
+// Оплаты пока нет: Pro есть у аккаунтов из proEmails и у тех, кому его выдал администратор
+// (сервер отвечает на is_pro(), см. setup.sql). Позже туда же будет писать оплата через ЮKassa.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -52,7 +51,7 @@ class ProBadge extends StatelessWidget {
 }
 
 const _features = <(IconData, String, String, bool)>[
-  (Icons.photo_camera_outlined, 'Еда по фото', 'Сфотографируйте тарелку — блюда и КБЖУ посчитаются сами', true),
+  (Icons.photo_camera_outlined, 'Еда по фото', 'Сфотографируйте тарелку — блюда и КБЖУ посчитаются сами. До 10 фото в день', true),
   (Icons.insights_outlined, 'Статистика за месяц и год', 'Средние калории и БЖУ, дни в цели, изменение веса', true),
   (Icons.table_chart_outlined, 'Выгрузка в Excel', 'Весь дневник одним файлом: можно показать тренеру или врачу', true),
   (Icons.menu_book_outlined, 'Свои рецепты', 'КБЖУ блюда из нескольких продуктов на порцию', false),

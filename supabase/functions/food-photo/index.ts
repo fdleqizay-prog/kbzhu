@@ -4,7 +4,8 @@
 // Необязательные секреты: GIGACHAT_MODEL (по умолчанию GigaChat-2-Max), GIGACHAT_SCOPE,
 // GIGACHAT_CA — текст корневого сертификата Минцифры (PEM), если без него не получается соединиться.
 
-// Пока функция доступна только этим аккаунтам:
+// Доступ: только у кого есть Pro, не больше 10 фото в день — это считает база (photo_take в setup.sql).
+// Если в базе ещё нет обновления 1.9.0, пускаем только этот адрес:
 const ALLOWED = ['fdleqizay@gmail.com'];
 
 const OAUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth';
@@ -176,7 +177,6 @@ Deno.serve(async (req) => {
     if (u.ok) email = String((await u.json()).email ?? '').toLowerCase();
   } catch (_) { /* ниже ответим 401 */ }
   if (!email) return reply({ error: 'Войдите в аккаунт.' }, 401);
-  if (!ALLOWED.includes(email)) return reply({ error: 'Распознавание по фото пока недоступно для этого аккаунта.' }, 403);
 
   // 2. Фото.
   let image = '', mime = 'image/jpeg';
@@ -195,6 +195,23 @@ Deno.serve(async (req) => {
   }
   if (bytes.length > 14 * 1024 * 1024) return reply({ error: 'Фото слишком большое.' }, 400);
   if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mime)) mime = 'image/jpeg';
+
+  // Лимит: берём одно фото из дневных 10 (база сама проверяет Pro).
+  const rpc = (name: string) =>
+    fetch(`${sbUrl}/rest/v1/rpc/${name}`, { method: 'POST', headers: { Authorization: auth, apikey: anon, 'Content-Type': 'application/json' }, body: '{}' });
+  let left: number | null = null;
+  try {
+    const t = await rpc('photo_take');
+    if (t.ok) left = Number(await t.json());
+  } catch (_) { /* ниже — запасной вариант */ }
+  if (left === null) {
+    if (!ALLOWED.includes(email)) return reply({ error: 'Распознавание по фото пока недоступно для этого аккаунта.' }, 403);
+  } else if (left === -1) {
+    return reply({ error: 'Еда по фото — функция КБЖУfidle Pro.' }, 403);
+  } else if (left < 0) {
+    return reply({ error: 'На сегодня лимит исчерпан: 10 фото в день. Завтра снова можно!' }, 429);
+  }
+  let ok = false;
 
   let fileId = '';
   try {
@@ -227,11 +244,16 @@ Deno.serve(async (req) => {
     const answer = String(JSON.parse(t).choices?.[0]?.message?.content ?? '');
     const items = parseItems(answer);
     if (items === null) return reply({ error: 'GigaChat ответил непонятно, попробуйте другое фото.', raw: answer.slice(0, 300) }, 502);
-    return reply({ items, model });
+    ok = true;
+    return reply({ items, model, left });
   } catch (e) {
     console.error(e);
     return reply({ error: String(e instanceof Error ? e.message : e).slice(0, 400) }, 502);
   } finally {
+    // Не получилось — возвращаем фото в лимит.
+    if (!ok && left !== null) {
+      try { await rpc('photo_refund'); } catch (_) { /* не страшно */ }
+    }
     // 5. Удаляем фото из GigaChat.
     if (fileId) {
       try {
