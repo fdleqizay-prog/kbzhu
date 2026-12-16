@@ -24,6 +24,7 @@ import 'pro.dart';
 import 'admin.dart';
 import 'look.dart';
 import 'scan.dart';
+import 'settings.dart';
 import 'social.dart';
 import 'steps.dart';
 import 'updater.dart';
@@ -1210,6 +1211,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     refreshPro().then((_) { if (mounted) setState(() {}); });
+    loadPhotoEngine();
     load();
     loadProducts();
     setupWidget();
@@ -1465,7 +1467,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       await sb.from('entries').insert([
         for (final it in items)
-          {'day': dkey(day), 'name': it.name, 'grams': it.grams, 'p': it.v.p, 'f': it.v.f, 'c': it.v.c, 'kcal': it.v.k, 'source': 'Фото (GigaChat)'},
+          {'day': dkey(day), 'name': it.name, 'grams': it.grams, 'p': it.v.p, 'f': it.v.f, 'c': it.v.c, 'kcal': it.v.k, 'source': 'Фото ($lastPhotoEngine)'},
       ]);
     } catch (_) {
       snack('Не удалось сохранить. Проверьте интернет.');
@@ -1817,6 +1819,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await sb.auth.signOut();
   }
 
+  // Экран настроек: всё, что раньше было в меню «⋯». Пункт, который открывает окно,
+  // экран возвращает сюда, а переключатели меняет сам.
+  Future<void> openSettings() async {
+    String? v;
+    await roomy(() async {
+      v = await Navigator.push<String>(context, MaterialPageRoute(
+        builder: (_) => SettingsPage(email: sb.auth.currentUser?.email ?? '', canClear: entries.isNotEmpty, dayName: nice(day)),
+      ));
+    });
+    if (v != null && mounted) await menu(v!);
+    if (mounted) setState(() {});
+  }
+
   Future<void> menu(String v) async {
     switch (v) {
       case 'widget': await setWidgetMode(true); return;
@@ -1981,7 +1996,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final t = totals();
-    final email = sb.auth.currentUser?.email ?? '';
     if (isWin && widgetMode.value) {
       // Карточка заполняет всё окно и масштабируется вместе с ним.
       return LayoutBuilder(builder: (c, box) {
@@ -2048,25 +2062,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   icon: Icon(Icons.dashboard_customize_outlined, color: onBg),
                   onPressed: openDash,
                 ),
-              PopupMenuButton<String>(
-                icon: Icon(Icons.more_horiz, color: onBg),
-                onSelected: menu,
-                itemBuilder: (c) => [
-                  PopupMenuItem(value: 'pro', child: Row(children: [Text('КБЖУfidle '), ProBadge()])),
-                  if (isAdmin) PopupMenuItem(value: 'admin', child: Text('Админ: выдать Pro')),
-                  PopupMenuItem(value: 'friends', child: Text('Друзья')),
-                  PopupMenuItem(value: 'look', child: Text('Внешний вид')),
-                  PopupMenuItem(value: 'hist', child: Text('История')),
-                  PopupMenuItem(value: 'stats', child: Text(isPro ? 'Статистика' : 'Статистика 🔒')),
-                  PopupMenuItem(value: 'export', child: Text(isPro ? 'Выгрузить в Excel' : 'Выгрузить в Excel 🔒')),
-                  PopupMenuItem(value: 'prod', child: Text('Мои продукты')),
-                  if (entries.isNotEmpty) PopupMenuItem(value: 'clear', child: Text('Очистить день')),
-                  if (isWin) PopupMenuItem(value: 'widget', child: Text('Режим виджета')),
-                  if (isWin) PopupMenuItem(value: 'ontop', child: Text('Всегда поверх других окон: вкл/выкл')),
-                  if (isWin) PopupMenuItem(value: 'auto', child: Text('Запуск вместе с Windows: вкл/выкл')),
-                  if (updatesSupported) PopupMenuItem(value: 'upd', child: Text('Обновления')),
-                  PopupMenuItem(value: 'out', child: Text('Выйти ($email)')),
-                ],
+              IconButton(
+                tooltip: 'Настройки',
+                icon: Icon(Icons.settings_outlined, color: onBg),
+                onPressed: openSettings,
               ),
             ]),
             SizedBox(height: 6),

@@ -1,17 +1,48 @@
-// Распознавание еды по фото (GigaChat через функцию Supabase food-photo).
-// Это функция Pro (pro.dart). Сервер дополнительно проверяет адрес по своему списку ALLOWED.
+// Распознавание еды по фото (GigaChat или Gemini через функцию Supabase food-photo).
+// Это функция Pro (pro.dart). Сервер дополнительно проверяет лимит фото в день.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'dashboard.dart';
 import 'look.dart';
 import 'main.dart';
 import 'pro.dart';
 
 bool get photoAllowed => isPro;
+
+/// Какой ИИ распознаёт фото: 'gigachat' или 'gemini'. Выбирается в настройках,
+/// хранится на телефоне и в аккаунте (таблица kv), чтобы был одинаковым на всех устройствах.
+final photoEngine = ValueNotifier<String>('gigachat');
+const photoEngines = {'gigachat': 'GigaChat', 'gemini': 'Gemini'};
+
+/// Какой ИИ ответил в последний раз (его имя пишем в запись дневника).
+String lastPhotoEngine = 'GigaChat';
+
+Future<void> loadPhotoEngine() async {
+  try {
+    final v = (await SharedPreferences.getInstance()).getString('photo_engine');
+    if (photoEngines.containsKey(v)) photoEngine.value = v!;
+  } catch (_) {}
+  try {
+    final v = await Kv.get('photo_engine');
+    if (v is String && photoEngines.containsKey(v)) {
+      photoEngine.value = v;
+      (await SharedPreferences.getInstance()).setString('photo_engine', v);
+    }
+  } catch (_) {}
+}
+
+Future<void> setPhotoEngine(String v) async {
+  if (!photoEngines.containsKey(v)) return;
+  photoEngine.value = v;
+  try { await (await SharedPreferences.getInstance()).setString('photo_engine', v); } catch (_) {}
+  try { await Kv.set('photo_engine', v); } catch (_) {}
+}
 
 class PhotoItem {
   String name;
@@ -73,7 +104,7 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
   List<PhotoItem>? items;
   int? left;
   try {
-    final body = {'image': base64Encode(bytes), 'mime': mime};
+    final body = {'image': base64Encode(bytes), 'mime': mime, 'model': photoEngine.value};
     FunctionResponse r;
     try {
       r = await sb.functions.invoke('food-photo', body: body);
@@ -85,6 +116,7 @@ Future<List<PhotoItem>?> recognizeFood(BuildContext context) async {
     final data = r.data is String ? jsonDecode(r.data as String) : r.data;
     final list = (data is Map ? data['items'] : null) as List?;
     if (data is Map && data['left'] is num) left = (data['left'] as num).toInt();
+    if (data is Map) lastPhotoEngine = photoEngines[data['engine']] ?? 'GigaChat';
     if (list == null) {
       err = 'Сервер ответил непонятно. Попробуйте ещё раз.';
     } else {

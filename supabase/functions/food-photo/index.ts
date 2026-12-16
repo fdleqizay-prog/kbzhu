@@ -1,5 +1,12 @@
-// КБЖУfidle: распознавание еды по фото через GigaChat (Сбер).
-// Приложение присылает фото (base64), функция возвращает список блюд с граммами и КБЖУ на 100 г.
+// КБЖУfidle: распознавание еды по фото через GigaChat (Сбер) или Google Gemini.
+// Приложение присылает фото (base64) и выбранную модель ("gigachat" или "gemini"),
+// функция возвращает список блюд с граммами и КБЖУ на 100 г.
+// Если у выбранной модели не задан ключ или она не ответила, функция пробует вторую.
+//
+// Gemini: секрет GEMINI_KEY — ключ из Google AI Studio (aistudio.google.com → Get API key).
+// Необязательный секрет GEMINI_MODEL — имя модели (по умолчанию пробуем gemini-flash-latest и запасные).
+//
+// GigaChat:
 // Секрет GIGACHAT_KEY — «Authorization key» из личного кабинета GigaChat (scope GIGACHAT_API_PERS).
 // Необязательные секреты: GIGACHAT_MODEL (по умолчанию GigaChat-2-Max), GIGACHAT_SCOPE,
 // GIGACHAT_CA — текст корневого сертификата Минцифры (PEM), если без него не получается соединиться.
@@ -162,6 +169,102 @@ function parseItems(text: string) {
   }
 }
 
+// ---------- GigaChat ----------
+async function askGigaChat(bytes: Uint8Array<ArrayBuffer>, mime: string): Promise<{ answer: string; model: string }> {
+  let fileId = '';
+  try {
+    const tk = await getToken();
+    const h = { Authorization: `Bearer ${tk}`, 'User-Agent': UA, Accept: 'application/json' };
+
+    // Загружаем фото в GigaChat.
+    const fd = new FormData();
+    const ext = mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1];
+    fd.append('file', new Blob([bytes], { type: mime }), `food.${ext}`);
+    fd.append('purpose', 'general');
+    const up = await api('/files', { method: 'POST', headers: h, body: fd });
+    const upText = await up.text();
+    if (!up.ok) throw new Error(`GigaChat не принял фото (${up.status}): ${upText.slice(0, 200)}`);
+    fileId = JSON.parse(upText).id;
+
+    // Спрашиваем модель.
+    const model = (Deno.env.get('GIGACHAT_MODEL') ?? 'GigaChat-2-Max').trim();
+    const r = await api('/chat/completions', {
+      method: 'POST',
+      headers: { ...h, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        messages: [{ role: 'user', content: PROMPT, attachments: [fileId] }],
+      }),
+    });
+    const t = await r.text();
+    if (!r.ok) throw new Error(`GigaChat вернул ошибку (${r.status}): ${t.slice(0, 200)}`);
+    return { answer: String(JSON.parse(t).choices?.[0]?.message?.content ?? ''), model };
+  } finally {
+    // Удаляем фото из GigaChat.
+    if (fileId) {
+      try {
+        const tk = await getToken();
+        await api(`/files/${fileId}/delete`, { method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'User-Agent': UA } });
+      } catch (_) { /* не страшно */ }
+    }
+  }
+}
+
+// ---------- Google Gemini ----------
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+// Если модель не найдена (404) или кончился бесплатный лимит (429) — пробуем следующую.
+const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+
+async function askGemini(image: string, mime: string): Promise<{ answer: string; model: string }> {
+  const key = (Deno.env.get('GEMINI_KEY') ?? '').trim();
+  if (!key) throw new Error('В Supabase не задан секрет GEMINI_KEY.');
+  const own = (Deno.env.get('GEMINI_MODEL') ?? '').trim();
+  const models = own ? [own, ...GEMINI_MODELS.filter((m) => m !== own)] : GEMINI_MODELS;
+  let last = '';
+  for (const model of models) {
+    let r: Response;
+    try {
+      r = await fetch(`${GEMINI_URL}/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: image } }] }],
+          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+        }),
+      });
+    } catch (e) {
+      throw new Error(`Нет связи с Gemini: ${why(e)}`);
+    }
+    const t = await r.text();
+    if (r.status === 404 || r.status === 429) {
+      last = r.status === 429 ? 'Gemini: на сегодня закончился бесплатный лимит.' : `Gemini: модель ${model} не найдена.`;
+      continue;
+    }
+    if (!r.ok) {
+      if (t.includes('location is not supported')) throw new Error('Gemini недоступен из страны, где стоит сервер Supabase.');
+      if (r.status === 400 && t.includes('API_KEY')) throw new Error('Gemini не принял ключ GEMINI_KEY — проверьте его в Supabase.');
+      if (r.status === 403) throw new Error(`Gemini отказал в доступе (403): ${t.slice(0, 200)}`);
+      throw new Error(`Gemini вернул ошибку (${r.status}): ${t.slice(0, 200)}`);
+    }
+    const j = JSON.parse(t);
+    // deno-lint-ignore no-explicit-any
+    const parts = (j.candidates?.[0]?.content?.parts ?? []) as any[];
+    const answer = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+    if (!answer) {
+      const why2 = j.promptFeedback?.blockReason ?? j.candidates?.[0]?.finishReason ?? 'пустой ответ';
+      throw new Error(`Gemini не ответил (${why2}).`);
+    }
+    return { answer, model };
+  }
+  throw new Error(last || 'Gemini недоступен.');
+}
+
+const ENGINES: Record<string, { name: string; hasKey: () => boolean }> = {
+  gigachat: { name: 'GigaChat', hasKey: () => !!(Deno.env.get('GIGACHAT_KEY') ?? '').trim() },
+  gemini: { name: 'Gemini', hasKey: () => !!(Deno.env.get('GEMINI_KEY') ?? '').trim() },
+};
+
 // ---------- Основной обработчик ----------
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -178,12 +281,13 @@ Deno.serve(async (req) => {
   } catch (_) { /* ниже ответим 401 */ }
   if (!email) return reply({ error: 'Войдите в аккаунт.' }, 401);
 
-  // 2. Фото.
-  let image = '', mime = 'image/jpeg';
+  // 2. Фото и выбранная модель.
+  let image = '', mime = 'image/jpeg', want = 'gigachat';
   try {
     const b = await req.json();
     image = String(b.image ?? '');
     if (b.mime) mime = String(b.mime);
+    if (String(b.model ?? '').toLowerCase() === 'gemini') want = 'gemini';
   } catch (_) { /* пусто */ }
   image = image.replace(/^data:[^,]*,/, '');
   if (!image) return reply({ error: 'Нет фото.' }, 400);
@@ -195,6 +299,10 @@ Deno.serve(async (req) => {
   }
   if (bytes.length > 14 * 1024 * 1024) return reply({ error: 'Фото слишком большое.' }, 400);
   if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mime)) mime = 'image/jpeg';
+
+  // Порядок: сначала выбранная модель, потом вторая (только если для неё задан ключ).
+  const other = want === 'gemini' ? 'gigachat' : 'gemini';
+  const order = [want, ...(ENGINES[other].hasKey() ? [other] : [])];
 
   // Лимит: берём одно фото из дневных 7 (база сама проверяет Pro).
   const rpc = (name: string) =>
@@ -213,53 +321,29 @@ Deno.serve(async (req) => {
   }
   let ok = false;
 
-  let fileId = '';
   try {
-    const tk = await getToken();
-    const h = { Authorization: `Bearer ${tk}`, 'User-Agent': UA, Accept: 'application/json' };
-
-    // 3. Загружаем фото в GigaChat.
-    const fd = new FormData();
-    const ext = mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1];
-    fd.append('file', new Blob([bytes], { type: mime }), `food.${ext}`);
-    fd.append('purpose', 'general');
-    const up = await api('/files', { method: 'POST', headers: h, body: fd });
-    const upText = await up.text();
-    if (!up.ok) throw new Error(`GigaChat не принял фото (${up.status}): ${upText.slice(0, 200)}`);
-    fileId = JSON.parse(upText).id;
-
-    // 4. Спрашиваем модель.
-    const model = (Deno.env.get('GIGACHAT_MODEL') ?? 'GigaChat-2-Max').trim();
-    const r = await api('/chat/completions', {
-      method: 'POST',
-      headers: { ...h, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        messages: [{ role: 'user', content: PROMPT, attachments: [fileId] }],
-      }),
-    });
-    const t = await r.text();
-    if (!r.ok) throw new Error(`GigaChat вернул ошибку (${r.status}): ${t.slice(0, 200)}`);
-    const answer = String(JSON.parse(t).choices?.[0]?.message?.content ?? '');
-    const items = parseItems(answer);
-    if (items === null) return reply({ error: 'GigaChat ответил непонятно, попробуйте другое фото.', raw: answer.slice(0, 300) }, 502);
-    ok = true;
-    return reply({ items, model, left });
-  } catch (e) {
-    console.error(e);
-    return reply({ error: String(e instanceof Error ? e.message : e).slice(0, 400) }, 502);
+    const errors: string[] = [];
+    for (const eng of order) {
+      const name = ENGINES[eng].name;
+      try {
+        const { answer, model } = eng === 'gemini' ? await askGemini(image, mime) : await askGigaChat(bytes, mime);
+        const items = parseItems(answer);
+        if (items === null) {
+          errors.push(`${name} ответил непонятно, попробуйте другое фото.`);
+          continue;
+        }
+        ok = true;
+        return reply({ items, engine: eng, model, left, fallback: eng !== want ? errors.join(' ') : undefined });
+      } catch (e) {
+        console.error(e);
+        errors.push(String(e instanceof Error ? e.message : e));
+      }
+    }
+    return reply({ error: errors.join('\n').slice(0, 500) }, 502);
   } finally {
     // Не получилось — возвращаем фото в лимит.
     if (!ok && left !== null) {
       try { await rpc('photo_refund'); } catch (_) { /* не страшно */ }
-    }
-    // 5. Удаляем фото из GigaChat.
-    if (fileId) {
-      try {
-        const tk = await getToken();
-        await api(`/files/${fileId}/delete`, { method: 'POST', headers: { Authorization: `Bearer ${tk}`, 'User-Agent': UA } });
-      } catch (_) { /* не страшно */ }
     }
   }
 });
