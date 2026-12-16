@@ -22,15 +22,22 @@ final proNow = ValueNotifier<bool>(false);
 bool get isPro => proNow.value;
 
 /// Проверить Pro: сначала по списку, затем у сервера (если там уже есть функция is_pro).
+/// Вызывается при запуске и каждый раз, когда приложение снова открывают.
 Future<void> refreshPro() async {
   final email = (sb.auth.currentUser?.email ?? '').toLowerCase();
-  proNow.value = email.isNotEmpty && proEmails.contains(email);
-  if (proNow.value || sb.auth.currentUser == null) return;
+  if (email.isEmpty) {
+    proNow.value = false;
+    return;
+  }
+  if (proEmails.contains(email)) {
+    proNow.value = true;
+    return;
+  }
   try {
     final r = await sb.rpc('is_pro');
-    if (r == true) proNow.value = true;
+    proNow.value = r == true;
   } catch (_) {
-    // Функции на сервере ещё нет — это нормально.
+    // Нет связи или функции на сервере ещё нет — оставляем как было.
   }
 }
 
@@ -51,7 +58,7 @@ class ProBadge extends StatelessWidget {
 }
 
 const _features = <(IconData, String, String, bool)>[
-  (Icons.photo_camera_outlined, 'Еда по фото', 'Сфотографируйте тарелку — блюда и КБЖУ посчитаются сами. До 10 фото в день', true),
+  (Icons.photo_camera_outlined, 'Еда по фото', 'Сфотографируйте тарелку — блюда и КБЖУ посчитаются сами. До 7 фото в день', true),
   (Icons.insights_outlined, 'Статистика за месяц и год', 'Средние калории и БЖУ, дни в цели, изменение веса', true),
   (Icons.table_chart_outlined, 'Выгрузка в Excel', 'Весь дневник одним файлом: можно показать тренеру или врачу', true),
   (Icons.menu_book_outlined, 'Свои рецепты', 'КБЖУ блюда из нескольких продуктов на порцию', false),

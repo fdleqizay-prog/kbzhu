@@ -418,7 +418,7 @@ grant execute on function public.is_pro() to authenticated;
 -- select id, now() + interval '1 year' from auth.users where email = 'адрес@почта.ру'
 -- on conflict (user_id) do update set paid_until = excluded.paid_until, status = 'active';
 
--- Обновление 1.9.0: администратор, выдача Pro и лимит 10 фото еды в день.
+-- Обновление 1.9.0: администратор, выдача Pro и лимит 7 фото еды в день.
 -- Для уже работающей базы достаточно файла update_1.9.0.sql.
 
 -- Администраторы (видят кнопку «Выдать Pro» и могут выдавать Pro другим).
@@ -488,7 +488,7 @@ begin
     order by s.paid_until;
 end $$;
 
--- Лимит фото еды: 10 в день на человека (день по Москве). Считает только сервер.
+-- Лимит фото еды: 7 в день на человека (день по Москве). Считает только сервер.
 create table if not exists public.photo_uses (
   user_id uuid not null references auth.users on delete cascade,
   day date not null,
@@ -504,10 +504,10 @@ declare d date := (now() at time zone 'Europe/Moscow')::date; used int;
 begin
   if auth.uid() is null or not is_pro() then return -1; end if;
   insert into photo_uses (user_id, day, n) values (auth.uid(), d, 1)
-  on conflict (user_id, day) do update set n = photo_uses.n + 1 where photo_uses.n < 10
+  on conflict (user_id, day) do update set n = photo_uses.n + 1 where photo_uses.n < 7
   returning n into used;
   if used is null then return -2; end if;
-  return 10 - used;
+  return 7 - used;
 end $$;
 
 -- Вернуть фото в лимит, если распознать не получилось.
@@ -519,7 +519,7 @@ $$;
 -- Сколько фото осталось сегодня.
 create or replace function public.photo_left()
 returns int language sql stable security definer set search_path = public as $$
-  select 10 - coalesce((select n from photo_uses where user_id = auth.uid() and day = (now() at time zone 'Europe/Moscow')::date), 0);
+  select 7 - coalesce((select n from photo_uses where user_id = auth.uid() and day = (now() at time zone 'Europe/Moscow')::date), 0);
 $$;
 
 revoke execute on function public.is_admin(), public.admin_find(text), public.admin_give_pro(text, int), public.admin_take_pro(text),

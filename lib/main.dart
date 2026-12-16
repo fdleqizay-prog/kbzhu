@@ -1281,7 +1281,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) tick();
+    if (s == AppLifecycleState.resumed) {
+      tick();
+      // Pro могли выдать, пока приложение было свёрнуто — проверяем заново.
+      refreshPro().then((_) { if (mounted) setState(() {}); });
+    }
   }
 
   // ----- автообновление -----

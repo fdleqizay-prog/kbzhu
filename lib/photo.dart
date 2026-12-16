@@ -183,7 +183,7 @@ class _PhotoReviewState extends State<PhotoReviewDialog> {
             if (widget.left != null)
               Padding(
                 padding: EdgeInsets.only(top: 8),
-                child: Text('Фото на сегодня осталось: ${widget.left} из 10', style: TextStyle(color: mute, fontSize: 12)),
+                child: Text('Фото на сегодня осталось: ${widget.left} из 7', style: TextStyle(color: mute, fontSize: 12)),
               ),
           ]),
         ),

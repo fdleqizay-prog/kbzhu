@@ -4,7 +4,7 @@
 // Необязательные секреты: GIGACHAT_MODEL (по умолчанию GigaChat-2-Max), GIGACHAT_SCOPE,
 // GIGACHAT_CA — текст корневого сертификата Минцифры (PEM), если без него не получается соединиться.
 
-// Доступ: только у кого есть Pro, не больше 10 фото в день — это считает база (photo_take в setup.sql).
+// Доступ: только у кого есть Pro, не больше 7 фото в день — это считает база (photo_take в setup.sql).
 // Если в базе ещё нет обновления 1.9.0, пускаем только этот адрес:
 const ALLOWED = ['fdleqizay@gmail.com'];
 
@@ -196,7 +196,7 @@ Deno.serve(async (req) => {
   if (bytes.length > 14 * 1024 * 1024) return reply({ error: 'Фото слишком большое.' }, 400);
   if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mime)) mime = 'image/jpeg';
 
-  // Лимит: берём одно фото из дневных 10 (база сама проверяет Pro).
+  // Лимит: берём одно фото из дневных 7 (база сама проверяет Pro).
   const rpc = (name: string) =>
     fetch(`${sbUrl}/rest/v1/rpc/${name}`, { method: 'POST', headers: { Authorization: auth, apikey: anon, 'Content-Type': 'application/json' }, body: '{}' });
   let left: number | null = null;
@@ -209,7 +209,7 @@ Deno.serve(async (req) => {
   } else if (left === -1) {
     return reply({ error: 'Еда по фото — функция КБЖУfidle Pro.' }, 403);
   } else if (left < 0) {
-    return reply({ error: 'На сегодня лимит исчерпан: 10 фото в день. Завтра снова можно!' }, 429);
+    return reply({ error: 'На сегодня лимит исчерпан: 7 фото в день. Завтра снова можно!' }, 429);
   }
   let ok = false;
 
